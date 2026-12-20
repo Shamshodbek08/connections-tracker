@@ -1,0 +1,7 @@
+{
+  "name": "connections",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=1 \"tests/*.test.ts\"" },
+  "devDependencies": { "@electric-sql/pglite": "0.6.3", "@supabase/supabase-js": "2.120.0", "@types/node": "24.0.0", "grammy": "1.48.0", "typescript": "5.9.3" }
+}

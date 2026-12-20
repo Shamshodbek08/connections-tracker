@@ -1,0 +1,283 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import { addDays, addTalk, ago, duePeople, KINDS, lastContact, ok, parseTags, supabase, TIERS, today, updatePerson, weekStart, type Person, type Talk, type Tip } from './data';
+import { go, useStore } from './App';
+
+const title = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+// ---------- small shared pieces ----------
+function Confirm({ label, question, onYes }: { label: string; question: string; onYes: () => void }) {
+  const [asking, setAsking] = useState(false), { busy } = useStore();
+  if (!asking) return <button type="button" className="quiet" onClick={() => setAsking(true)}>{label}</button>;
+  return <span className="confirm">{question} <button type="button" className="danger" disabled={busy} onClick={onYes}>Yes</button> <button type="button" onClick={() => setAsking(false)}>No</button></span>;
+}
+
+function LogForm({ person, kind = 'message', onDone }: { person: Person; kind?: string; onDone?: () => void }) {
+  const { busy, save } = useStore(), [form, setForm] = useState({ kind, happened_on: today(), note: '' });
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (await save(() => addTalk({ person_id: person.id, ...form, note: form.note.trim() || null }))) { setForm({ kind, happened_on: today(), note: '' }); onDone?.(); }
+  }
+  return (
+    <form className="log" onSubmit={submit}>
+      <div className="row">
+        <label>Type<select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{KINDS.map((k) => <option key={k} value={k}>{title(k)}</option>)}</select></label>
+        <label>Date<input type="date" required max={today()} value={form.happened_on} onChange={(e) => setForm({ ...form, happened_on: e.target.value })} /></label>
+      </div>
+      <label>Note<textarea rows={3} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
+      <div className="row"><button className="primary" disabled={busy}>Log it</button>{onDone && <button type="button" onClick={onDone}>Cancel</button>}</div>
+    </form>
+  );
+}
+
+// ---------- Due ----------
+export function DuePage() {
+  const { data } = useStore(), due = duePeople(data.people);
+  return (
+    <>
+      <h1>Due</h1>
+      {!data.people.length ? <p className="empty">Nobody here yet. <a href="#/add">Add the first person</a> you want to stay in touch with.</p>
+        : !due.length ? <p className="empty">All caught up today. ✨</p>
+        : <ul className="cards">{due.map((p) => <DueCard key={p.id} p={p} />)}</ul>}
+    </>
+  );
+}
+
+function DueCard({ p }: { p: Person }) {
+  const { busy, save } = useStore(), [noting, setNoting] = useState(false), starter = p.working_on || p.details;
+  const done = () => save(async () => {
+    // The key stops a second "Done" on the same day, also when the first one came from Telegram.
+    try { await addTalk({ person_id: p.id, kind: 'message', happened_on: today(), dedupe_key: `done:${p.id}:${today()}` }); }
+    catch (e) { if ((e as { code?: string }).code !== '23505') throw e; }
+  });
+  return (
+    <li className="card">
+      <h2><a href={`#/person/${p.id}`}>{p.name}</a></h2>
+      <p className="muted">{[p.role, lastContact(p)].filter(Boolean).join(' · ')}</p>
+      {p.next_step && <p><b>Next:</b> {p.next_step}{p.next_step_due && ` (by ${p.next_step_due})`}</p>}
+      {starter && <p><b>Ask about:</b> {starter}</p>}
+      {noting ? <LogForm person={p} onDone={() => setNoting(false)} /> : (
+        <div className="row">
+          <button className="primary" disabled={busy} onClick={done}>Done</button>
+          <button disabled={busy} onClick={() => save(() => updatePerson(p.id, { snoozed_until: addDays(today(), 3) }))}>Snooze 3 days</button>
+          <button onClick={() => setNoting(true)}>Note</button>
+          {p.next_step && <button disabled={busy} onClick={() => save(() => updatePerson(p.id, { next_step: null, next_step_due: null }))}>Next step finished</button>}
+        </div>
+      )}
+    </li>
+  );
+}
+
+// ---------- People ----------
+const saved = { q: '', tier: '', tag: '', sort: 'name' }; // keeps the filters while you look at someone and come back
+
+export function PeoplePage() {
+  const { data } = useStore(), [f, setF] = useState({ ...saved });
+  const set = (v: Partial<typeof saved>) => setF(Object.assign(saved, { ...f, ...v }) && { ...saved });
+  const tags = [...new Set(data.people.flatMap((p) => p.tags))].sort(), q = f.q.trim().toLowerCase();
+  const list = data.people.filter((p) => (f.tier === 'archived' ? p.archived : !p.archived && (!f.tier || p.tier === f.tier)) && (!f.tag || p.tags.includes(f.tag))
+    && (!q || [p.name, p.nickname, p.role, p.how_met, p.where_met, p.working_on, p.details, ...p.tags].some((v) => v?.toLowerCase().includes(q))));
+  if (f.sort === 'contact') list.sort((a, b) => (b.last_contact_on ?? '').localeCompare(a.last_contact_on ?? ''));
+  if (f.sort === 'overdue') list.sort((a, b) => b.urgency - a.urgency);
+  return (
+    <>
+      <h1>People</h1>
+      <div className="filters">
+        <label className="wide">Search<input type="search" value={f.q} onChange={(e) => set({ q: e.target.value })} /></label>
+        <label>Tier<select value={f.tier} onChange={(e) => set({ tier: e.target.value })}><option value="">All</option>{TIERS.map((t) => <option key={t} value={t}>{title(t)}</option>)}<option value="archived">Archived</option></select></label>
+        <label>Tag<select value={tags.includes(f.tag) ? f.tag : ''} onChange={(e) => set({ tag: e.target.value })}><option value="">All</option>{tags.map((t) => <option key={t}>{t}</option>)}</select></label>
+        <label>Sort by<select value={f.sort} onChange={(e) => set({ sort: e.target.value })}><option value="name">Name</option><option value="contact">Last contact</option><option value="overdue">Most overdue</option></select></label>
+      </div>
+      {list.length ? <ul className="list">{list.map((p) => (
+        <li key={p.id}><a href={`#/person/${p.id}`}><span><b>{p.name}</b>{p.nickname && ` (${p.nickname})`}{p.role && <span className="muted"> · {p.role}</span>}</span><span className="muted small">{lastContact(p)}{p.is_due && <span className="badge">due</span>}</span></a></li>
+      ))}</ul> : <p className="empty">{data.people.length ? 'Nobody matches.' : 'Nobody here yet.'}</p>}
+    </>
+  );
+}
+
+// ---------- One person ----------
+type FieldType = 'text' | 'area' | 'date' | 'number' | 'tier' | 'tags';
+type FieldKey = 'name' | 'nickname' | 'role' | 'how_met' | 'where_met' | 'met_on' | 'working_on' | 'details' | 'contact_handle' | 'tier' | 'cadence_days' | 'next_step' | 'next_step_due' | 'snoozed_until' | 'tags';
+const FIELDS: [FieldKey, string, FieldType][] = [
+  ['role', 'Role', 'text'], ['working_on', 'Working on', 'area'], ['details', 'Details', 'area'], ['next_step', 'Next step', 'area'], ['next_step_due', 'Next step by', 'date'], ['tier', 'Tier', 'tier'], ['cadence_days', 'Remind every (days)', 'number'], ['tags', 'Tags', 'tags'],
+  ['contact_handle', 'Contact', 'text'], ['how_met', 'How met', 'area'], ['where_met', 'Where met', 'text'], ['met_on', 'Met on', 'date'], ['snoozed_until', 'Snoozed until', 'date'], ['name', 'Name', 'text'], ['nickname', 'Nickname', 'text'],
+];
+const asText = (v: unknown) => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);
+const fromText = (type: FieldType, s: string) => type === 'tags' ? parseTags(s) : !s.trim() ? null : type === 'number' ? Number(s) : s.trim();
+
+function Input({ type, value, onChange, required, autoFocus }: { type: FieldType; value: string; onChange: (v: string) => void; required?: boolean; autoFocus?: boolean }) {
+  const common = { value, required, autoFocus, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+  if (type === 'tier') return <select {...common}>{TIERS.map((t) => <option key={t} value={t}>{title(t)}</option>)}</select>;
+  if (type === 'area') return <textarea rows={3} {...common} />;
+  if (type === 'date') return <input type="date" {...common} />;
+  if (type === 'number') return <input type="number" min={1} max={3650} step={1} {...common} />;
+  return <input type="text" maxLength={required ? 120 : undefined} placeholder={type === 'tags' ? 'robotics, startup' : undefined} {...common} />;
+}
+
+function Field({ p, field, label, type }: { p: Person; field: FieldKey; label: string; type: FieldType }) {
+  const { busy, save } = useStore(), [draft, setDraft] = useState<string | null>(null), now = asText(p[field]);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (await save(() => updatePerson(p.id, { [field]: fromText(type, draft!) }))) setDraft(null);
+  }
+  if (draft === null) return <div className="field"><dt>{label}</dt><dd><button type="button" className="value" aria-label={`Edit ${label}`} onClick={() => setDraft(now)}>{now ? (type === 'tier' ? title(now) : now) : <span className="muted">Add</span>}</button></dd></div>;
+  return (
+    <div className="field"><dt>{label}</dt><dd><form onSubmit={submit}>
+      <Input type={type} value={draft} onChange={setDraft} required={field === 'name'} autoFocus />
+      <div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div>
+    </form></dd></div>
+  );
+}
+
+export function PersonPage({ id }: { id: string }) {
+  const { data, busy, save } = useStore(), p = data.people.find((x) => x.id === id), talks = data.talks.filter((t) => t.person_id === id);
+  if (!p) return <p className="empty">This person isn't here any more. <a href="#/people">See everyone</a></p>;
+  return (
+    <>
+      <p><a href="#/people">← People</a></p>
+      <h1>{p.name}{p.archived && <span className="badge plain">archived</span>}</h1>
+      <p className="muted">{lastContact(p)}{!p.archived && (p.is_due ? ' · due now' : p.snoozed_until && p.snoozed_until > today() ? ` · snoozed until ${p.snoozed_until}` : ` · next reminder ${p.due_on}`)}</p>
+      <div className="columns">
+        <section><h2>About</h2><dl>{FIELDS.map(([field, label, type]) => <Field key={field} p={p} field={field} label={label} type={type} />)}</dl></section>
+        <section>
+          <h2>Log a conversation</h2><LogForm person={p} kind="coffee" />
+          <h2>History</h2>
+          {talks.length ? <ol className="timeline">{talks.map((t) => <TalkItem key={t.id} t={t} />)}</ol> : <p className="muted">Nothing logged yet.</p>}
+        </section>
+      </div>
+      <div className="row end">
+        {p.archived ? <button disabled={busy} onClick={() => save(() => updatePerson(p.id, { archived: false }))}>Bring back</button>
+          : <Confirm label="Archive" question="Stop reminders for this person?" onYes={() => save(() => updatePerson(p.id, { archived: true }))} />}
+        <Confirm label="Delete" question={`Delete ${p.name} and their whole history for good?`} onYes={async () => { if (await save(() => ok(supabase.from('people').delete().eq('id', p.id).select('id').single()))) go('people'); }} />
+      </div>
+    </>
+  );
+}
+
+function TalkItem({ t }: { t: Talk }) {
+  const { busy, save } = useStore(), [note, setNote] = useState<string | null>(null);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (await save(() => ok(supabase.from('interactions').update({ note: note!.trim() || null }).eq('id', t.id).select('id').single()))) setNote(null);
+  }
+  return (
+    <li>
+      <div className="muted small">{t.happened_on} · {t.kind} · {ago(t.happened_on)}</div>
+      {note !== null ? <form onSubmit={submit}><textarea rows={3} autoFocus aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} /><div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setNote(null)}>Cancel</button></div></form>
+        : <>{t.note && <p>{t.note}</p>}<div className="row small"><button className="quiet" onClick={() => setNote(t.note ?? '')}>{t.note ? 'Edit note' : 'Add note'}</button><Confirm label="Delete" question="Delete this entry?" onYes={() => save(() => ok(supabase.from('interactions').delete().eq('id', t.id).select('id').single()))} /></div></>}
+    </li>
+  );
+}
+
+// ---------- Add ----------
+const MAIN: FieldKey[] = ['name', 'how_met', 'working_on', 'tier'];
+const fieldOf = (k: FieldKey) => FIELDS.find(([f]) => f === k)!;
+
+export function AddPage() {
+  const { busy, save } = useStore(), [form, setForm] = useState<Partial<Record<FieldKey, string>>>({ tier: 'regular', met_on: today() });
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    let id = '';
+    const values = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, fromText(fieldOf(k as FieldKey)[2], v)]));
+    if (await save(async () => { id = (await ok(supabase.from('people').insert(values).select('id').single())).id; })) go('person/' + id);
+  }
+  const input = ([k, label, type]: (typeof FIELDS)[number]): ReactNode => <label key={k}>{label}<Input type={type} required={k === 'name'} value={form[k] ?? ''} onChange={(v) => setForm({ ...form, [k]: v })} /></label>;
+  return (
+    <>
+      <h1>Add someone</h1>
+      <form className="stack" onSubmit={submit}>
+        {MAIN.map((k) => input(fieldOf(k)))}
+        <details><summary>More details</summary><div className="stack">{FIELDS.filter(([k]) => !MAIN.includes(k) && k !== 'snoozed_until').map(input)}</div></details>
+        <button className="primary" disabled={busy}>Add</button>
+      </form>
+    </>
+  );
+}
+
+// ---------- This week (same numbers as the Sunday message) ----------
+export function WeekPage() {
+  const { data } = useStore(), from = weekStart(today()), ids = new Set(data.talks.filter((t) => t.happened_on >= from && t.happened_on <= today()).map((t) => t.person_id));
+  const part = (heading: string, people: Person[], none: string) => <section className="card"><h2>{heading}</h2>{people.length ? <ul className="plain">{people.map((p) => <li key={p.id}><a href={`#/person/${p.id}`}>{p.name}</a> <span className="muted small">{lastContact(p)}</span></li>)}</ul> : <p className="muted">{none}</p>}</section>;
+  const talked = data.people.filter((p) => ids.has(p.id)), added = data.people.filter((p) => Date.parse(p.created_at) >= Date.parse(from + 'T00:00:00+08:00'));
+  return (
+    <>
+      <h1>This week</h1><p className="muted">Since Monday, {from}</p>
+      <div className="cards">{part(`Talked to ${talked.length}`, talked, 'Nobody yet this week.')}{part(`New people: ${added.length}`, added, 'Nobody new this week.')}{part('Most overdue', duePeople(data.people).slice(0, 3), 'Nobody is overdue.')}</div>
+    </>
+  );
+}
+
+// ---------- Tips ----------
+export function TipsPage() {
+  const { data } = useStore();
+  return <><h1>Tips</h1>{(['build', 'avoid', 'remember'] as const).map((c) => <section key={c}><h2>{title(c)}</h2><ul className="tips">{data.tips.filter((t) => t.category === c).map((t) => <TipItem key={t.id} tip={t} />)}</ul><NewTip category={c} /></section>)}</>;
+}
+
+function TipForm({ start, label, onSave, onCancel }: { start: string; label: string; onSave: (body: string) => Promise<boolean>; onCancel: () => void }) {
+  const { busy } = useStore(), [body, setBody] = useState(start);
+  return <form onSubmit={async (e) => { e.preventDefault(); if (body.trim() && await onSave(body.trim())) onCancel(); }}><textarea rows={2} required autoFocus aria-label={label} value={body} onChange={(e) => setBody(e.target.value)} /><div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={onCancel}>Cancel</button></div></form>;
+}
+
+function TipItem({ tip }: { tip: Tip }) {
+  const { save } = useStore(), [editing, setEditing] = useState(false);
+  if (editing) return <li><TipForm label="Tip" start={tip.body} onCancel={() => setEditing(false)} onSave={(body) => save(() => ok(supabase.from('tips').update({ body }).eq('id', tip.id).select('id').single()))} /></li>;
+  return <li><p>{tip.body}</p><div className="row small"><button className="quiet" onClick={() => setEditing(true)}>Edit</button><Confirm label="Delete" question="Delete this tip?" onYes={() => save(() => ok(supabase.from('tips').delete().eq('id', tip.id).select('id').single()))} /></div></li>;
+}
+
+function NewTip({ category }: { category: Tip['category'] }) {
+  const { data, save } = useStore(), [open, setOpen] = useState(false);
+  if (!open) return <button className="quiet" onClick={() => setOpen(true)}>+ Add a tip</button>;
+  const sort_order = Math.max(0, ...data.tips.filter((t) => t.category === category).map((t) => t.sort_order)) + 1;
+  return <TipForm label="New tip" start="" onCancel={() => setOpen(false)} onSave={(body) => save(() => ok(supabase.from('tips').insert({ category, body, sort_order }).select('id').single()))} />;
+}
+
+// ---------- Settings ----------
+export function SettingsPage() {
+  const { data, busy, save } = useStore(), s = data.settings;
+  const [days, setDays] = useState({ close_days: String(s.close_days), regular_days: String(s.regular_days), light_days: String(s.light_days) });
+  const submit = (e: FormEvent) => { e.preventDefault(); save(() => ok(supabase.from('settings').update({ close_days: +days.close_days, regular_days: +days.regular_days, light_days: +days.light_days }).eq('owner_id', s.owner_id).select('owner_id').single())); };
+  function backup() {
+    const { telegram_chat_id: _, ...settings } = s;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), people: data.people, interactions: data.talks, tips: data.tips, settings }, null, 2)], { type: 'application/json' }));
+    a.download = `connections-backup-${today()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  return (
+    <>
+      <h1>Settings</h1>
+      <section className="card"><h2>Telegram</h2><Telegram /></section>
+      <section className="card"><h2>Reminder rhythm</h2>
+        <form onSubmit={submit}><div className="row">{([['close_days', 'Close'], ['regular_days', 'Regular'], ['light_days', 'Light']] as const).map(([k, label]) => <label key={k}>{label}, every (days)<input type="number" min={1} max={3650} required value={days[k]} onChange={(e) => setDays({ ...days, [k]: e.target.value })} /></label>)}</div><button className="primary" disabled={busy}>Save</button></form>
+      </section>
+      <section className="card"><h2>Backup</h2><p>The free database has no automatic backups. Download a copy now and then.</p><button onClick={backup}>Download backup</button></section>
+      <button onClick={() => supabase.auth.signOut({ scope: 'local' })}>Sign out</button>
+    </>
+  );
+}
+
+function Telegram() {
+  const { data, reload } = useStore(), connected = !!data.settings.telegram_chat_id;
+  const [state, setState] = useState<'idle' | 'working' | 'failed'>('idle'), [link, setLink] = useState('');
+  async function connect() {
+    setState('working'); setLink('');
+    try {
+      const code = await ok(supabase.rpc('telegram_link')) as string;
+      // The database asks the bot to set itself up. Its name appears here once that worked.
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 1500));
+        const name = (await reload()).settings.bot_username;
+        if (name) { setLink(`https://t.me/${name}?start=${code}`); return setState('idle'); }
+      }
+      setState('failed');
+    } catch (e) { console.error(e); setState('failed'); }
+  }
+  return (
+    <>
+      <p>{connected ? `Connected ✓ Reminders arrive every day at 21:00 Hong Kong time.` : 'Not connected yet. Connect your chat to get the bot and the daily reminder.'}</p>
+      {link ? <p><a className="button primary" href={link} target="_blank" rel="noreferrer">Open Telegram and press Start</a></p>
+        : <button className={connected ? '' : 'primary'} disabled={state === 'working'} onClick={connect}>{state === 'working' ? 'Preparing the bot…' : connected ? 'Connect another chat' : 'Connect Telegram'}</button>}
+      {state === 'failed' && <p className="error" role="alert">The bot didn't answer. Check that TELEGRAM_BOT_TOKEN is saved in Supabase, then try again.</p>}
+    </>
+  );
+}

@@ -1,0 +1,5 @@
+# Both functions check their own secret headers, so Supabase's JWT check is off.
+[functions.telegram-bot]
+verify_jwt = false
+[functions.daily-digest]
+verify_jwt = false

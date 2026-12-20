@@ -1,0 +1,1 @@
+{ "imports": { "grammy": "npm:grammy@1.48.0", "grammy/types": "npm:grammy@1.48.0/types", "@supabase/supabase-js": "npm:@supabase/supabase-js@2.120.0" } }
