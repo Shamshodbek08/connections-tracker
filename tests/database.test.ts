@@ -47,3 +47,11 @@ test('the same Done tap cannot be saved twice', async () => {
   const p = await add({ name: 'Twice' }), row = { person_id: p.id, dedupe_key: 'done:' + p.id }; assert.ifError((await me.from('interactions').insert(row)).error); assert.equal((await me.from('interactions').insert(row)).error!.code, '23505');
 });
 test('the schedule is 21:00 and 21:10 Hong Kong time', async () => { assert.deepEqual((await s.pg.query<any>('select schedule from cron.jobs order by name')).rows.map(r => r.schedule), ['0 13 * * *', '10 13 * * *']) });
+test('the tips page is saved as one step, only for the signed-in account', async () => {
+  const theirs = (await other.from('tips').select('*')).data!.length;
+  assert.ifError((await me.rpc('replace_tips', { p_tips: [{ category: 'build', body: 'One', sort_order: 1 }, { category: 'avoid', body: 'Two', sort_order: 1 }] })).error);
+  assert.deepEqual((await me.from('tips').select('*').order('category')).data!.map((t) => t.body), ['Two', 'One']);
+  assert.ok((await me.rpc('replace_tips', { p_tips: [{ category: 'build', body: 'ok', sort_order: 1 }, { category: 'nonsense', body: 'bad', sort_order: 2 }] })).error, 'a bad tip rejects the whole save');
+  assert.equal((await me.from('tips').select('*')).data!.length, 2, 'nothing changed after the failed save');
+  assert.equal((await other.from('tips').select('*')).data!.length, theirs); assert.ok((await anon.rpc('replace_tips', { p_tips: [] })).error);
+});

@@ -31,7 +31,8 @@ export async function startServer(port = 0) {
     const types: Record<string, string> = {};
     if (parts[2] !== 'rpc') (await pg.query<{ c: string; t: string }>(`select attname c, format_type(atttypid, atttypmod) t from pg_attribute where attrelid = 'public.${id(parts[2])}'::regclass and attnum > 0`)).rows.forEach(r => { types[r.c] = r.t });
     const enc = (k: string, v: unknown) => `${p(v == null ? null : types[k] === 'jsonb' ? JSON.stringify(v) : Array.isArray(v) ? '{' + v.map(x => JSON.stringify(x)).join(',') + '}' : String(v))}::text::${types[k]}`;
-    if (parts[2] === 'rpc') sql = `select to_json(public.${id(parts[3])}(${Object.entries(body || {}).map(([k, v]) => `${id(k)} => ${p(String(v))}::text${typeof v === 'number' ? '::bigint' : ''}`).join(', ')})) r`;
+    if (parts[2] === 'rpc' && state.fail === parts[3]) return [500, { code: 'XX000', message: 'simulated failure' }];
+    if (parts[2] === 'rpc') sql = `select to_json(public.${id(parts[3])}(${Object.entries(body || {}).map(([k, v]) => `${id(k)} => ${typeof v === 'object' ? p(JSON.stringify(v)) + '::text::jsonb' : p(String(v)) + '::text' + (typeof v === 'number' ? '::bigint' : '')}`).join(', ')})) r`;
     else {
       const t = 'public.' + id(parts[2]), where: string[] = [], skip = ['select', 'order', 'limit', 'on_conflict', 'columns', 'offset'];
       for (const [k, v] of u.searchParams) if (!skip.includes(k)) {
@@ -39,7 +40,7 @@ export async function startServer(port = 0) {
         where.push((m[1] ? 'not ' : '') + (m[2] === 'is' ? `(${id(k)} is ${m[3]})` : m[2] === 'in' ? `(${id(k)} in (${m[3].slice(1, -1).split(',').map(x => enc(k, x.replace(/"/g, ''))).join(',')}))` : `(${id(k)} ${op} ${enc(k, m[3])})`));
       }
       const w = where.length ? ' where ' + where.join(' and ') : '', prefer = String(req.headers.prefer || '');
-      if (req.method !== 'GET' && state.fail === parts[2]) return [500, { code: 'XX000', message: 'simulated failure' }];
+      if (req.method !== 'GET' && (state.fail === parts[2] || (parts[2] === 'rpc' && state.fail === parts[3]))) return [500, { code: 'XX000', message: 'simulated failure' }];
       if (req.method === 'GET') {
         const o = u.searchParams.get('order'), l = u.searchParams.get('limit');
         sql = `select * from ${t}${w}${o ? ' order by ' + o.split(',').map(x => { const [c, ...r] = x.split('.'); return id(c) + (r.includes('desc') ? ' desc' : '') + (r.includes('nullslast') ? ' nulls last' : r.includes('nullsfirst') ? ' nulls first' : '') }).join(',') : ''}${l ? ' limit ' + +l : ''}`;

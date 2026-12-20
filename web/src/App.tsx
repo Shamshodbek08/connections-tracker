@@ -93,7 +93,11 @@ function Main() {
   const [page, id] = route.split('/'), due = duePeople(data.people).length;
   return (
     <StoreContext.Provider value={{ data, busy: status?.kind === 'busy', save, reload }}>
-      <nav>{NAV.map(([r, label]) => <a key={r} href={'#/' + r} aria-current={page === r || (r === 'people' && page === 'person') ? 'page' : undefined}>{label}{r === 'due' && due > 0 && <span className="count">{due}</span>}</a>)}</nav>
+      <nav>{[NAV.slice(0, 2), NAV.slice(2)].map((group, i) => (
+        <div key={i} className={i ? 'nav-side' : 'nav-main'}>
+          {group.map(([r, label]) => <a key={r} href={'#/' + r} aria-current={page === r || (r === 'people' && page === 'person') ? 'page' : undefined}>{label}{r === 'due' && due > 0 && <span className="count">{due}</span>}</a>)}
+        </div>
+      ))}</nav>
       <main>
         {page === 'people' ? <PeoplePage /> : page === 'person' ? <PersonPage key={id} id={id} /> : page === 'add' ? <AddPage /> : page === 'week' ? <WeekPage /> : page === 'tips' ? <TipsPage /> : page === 'settings' ? <SettingsPage /> : <DuePage />}
       </main>

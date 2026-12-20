@@ -207,27 +207,42 @@ export function WeekPage() {
 }
 
 // ---------- Tips ----------
+const TIP_GROUPS: { key: Tip['category']; title: string; hint: string }[] = [
+  { key: 'build', title: 'Build', hint: 'Habits that grow relationships' },
+  { key: 'avoid', title: 'Avoid', hint: 'Habits that quietly hurt them' },
+  { key: 'remember', title: 'Remember', hint: 'The mindset behind it all' },
+];
+
 export function TipsPage() {
-  const { data } = useStore();
-  return <><h1>Tips</h1>{(['build', 'avoid', 'remember'] as const).map((c) => <section key={c}><h2>{title(c)}</h2><ul className="tips">{data.tips.filter((t) => t.category === c).map((t) => <TipItem key={t.id} tip={t} />)}</ul><NewTip category={c} /></section>)}</>;
-}
-
-function TipForm({ start, label, onSave, onCancel }: { start: string; label: string; onSave: (body: string) => Promise<boolean>; onCancel: () => void }) {
-  const { busy } = useStore(), [body, setBody] = useState(start);
-  return <form onSubmit={async (e) => { e.preventDefault(); if (body.trim() && await onSave(body.trim())) onCancel(); }}><textarea rows={2} required autoFocus aria-label={label} value={body} onChange={(e) => setBody(e.target.value)} /><div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={onCancel}>Cancel</button></div></form>;
-}
-
-function TipItem({ tip }: { tip: Tip }) {
-  const { save } = useStore(), [editing, setEditing] = useState(false);
-  if (editing) return <li><TipForm label="Tip" start={tip.body} onCancel={() => setEditing(false)} onSave={(body) => save(() => ok(supabase.from('tips').update({ body }).eq('id', tip.id).select('id').single()))} /></li>;
-  return <li><p>{tip.body}</p><div className="row small"><button className="quiet" onClick={() => setEditing(true)}>Edit</button><Confirm label="Delete" question="Delete this tip?" onYes={() => save(() => ok(supabase.from('tips').delete().eq('id', tip.id).select('id').single()))} /></div></li>;
-}
-
-function NewTip({ category }: { category: Tip['category'] }) {
-  const { data, save } = useStore(), [open, setOpen] = useState(false);
-  if (!open) return <button className="quiet" onClick={() => setOpen(true)}>+ Add a tip</button>;
-  const sort_order = Math.max(0, ...data.tips.filter((t) => t.category === category).map((t) => t.sort_order)) + 1;
-  return <TipForm label="New tip" start="" onCancel={() => setOpen(false)} onSave={(body) => save(() => ok(supabase.from('tips').insert({ category, body, sort_order }).select('id').single()))} />;
+  const { data, busy, save } = useStore(), [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const of = (c: string) => data.tips.filter((t) => t.category === c);
+  // Editing shows each group as one text box with one tip per line, saved together in one step.
+  const startEditing = () => setDraft(Object.fromEntries(TIP_GROUPS.map((g) => [g.key, of(g.key).map((t) => t.body).join('\n')])));
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const tips = TIP_GROUPS.flatMap((g) => draft![g.key].split('\n').map((l) => l.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean).map((body, i) => ({ category: g.key, body, sort_order: i + 1 })));
+    if (await save(() => ok(supabase.rpc('replace_tips', { p_tips: tips })))) setDraft(null);
+  }
+  return (
+    <form className="tips-page" onSubmit={submit}>
+      <div className="page-head">
+        <h1>Tips</h1>
+        {draft ? <div className="row"><button className="primary" disabled={busy}>Save all</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div>
+          : <button type="button" onClick={startEditing}>Edit tips</button>}
+      </div>
+      {draft && <p className="muted">One tip per line. Empty lines are ignored.</p>}
+      <div className="tip-grid">
+        {TIP_GROUPS.map((g) => (
+          <section key={g.key} className={`card tip-card ${g.key}`}>
+            <h2>{g.title}</h2>
+            <p className="muted small">{g.hint}</p>
+            {draft ? <textarea aria-label={`${g.title} tips`} rows={Math.max(6, draft[g.key].split('\n').length + 1)} value={draft[g.key]} onChange={(e) => setDraft({ ...draft, [g.key]: e.target.value })} />
+              : of(g.key).length ? <ol>{of(g.key).map((t) => <li key={t.id}>{t.body}</li>)}</ol> : <p className="muted">No tips yet.</p>}
+          </section>
+        ))}
+      </div>
+    </form>
+  );
 }
 
 // ---------- Settings ----------
