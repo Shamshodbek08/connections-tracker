@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { addDays, addTalk, ago, duePeople, KINDS, lastContact, ok, parseTags, supabase, TIERS, today, updatePerson, weekStart, type Person, type Talk, type Tip } from './data';
+import { addDays, addTalk, ago, duePeople, KINDS, lastContact, ok, parseTags, soonBirthdays, supabase, TIERS, today, updatePerson, weekStart, wishBirthday, type Person, type Talk, type Tip } from './data';
+import { birthdaySoon, formatBirthday, parseBirthday } from './birthday';
 import { go, useStore } from './App';
 
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -31,14 +32,26 @@ function LogForm({ person, kind = 'message', onDone }: { person: Person; kind?: 
 
 // ---------- Due ----------
 export function DuePage() {
-  const { data } = useStore(), due = duePeople(data.people);
+  const { data } = useStore(), due = duePeople(data.people), birthdays = soonBirthdays(data.people);
   return (
     <>
       <h1>Due</h1>
+      {birthdays.length > 0 && <section className="birthdays"><h2>🎂 Upcoming birthdays</h2><ul>{birthdays.map((p) => <BirthdayRow key={p.id} p={p} />)}</ul></section>}
       {!data.people.length ? <p className="empty">Nobody here yet. <a href="#/add">Add the first person</a> you want to stay in touch with.</p>
         : !due.length ? <p className="empty">All caught up today. ✨</p>
         : <ul className="cards">{due.map((p) => <DueCard key={p.id} p={p} />)}</ul>}
     </>
+  );
+}
+
+function BirthdayRow({ p }: { p: Person }) {
+  const { busy, save } = useStore();
+  return (
+    <li>
+      <div><a href={`#/person/${p.id}`}><b>{p.name}</b></a> <span className={p.days_to_birthday! <= 1 ? 'soon' : 'muted'}>{birthdaySoon(p)}</span>
+        <div className="small">{p.birthday_plan ? <>🎁 {p.birthday_plan}</> : <a href={`#/person/${p.id}`} className="muted">🎁 No plan yet, add one</a>}</div></div>
+      <button disabled={busy} onClick={() => save(() => wishBirthday(p))}>✅ Wished</button>
+    </li>
   );
 }
 
@@ -88,15 +101,15 @@ export function PeoplePage() {
         <label>Sort by<select value={f.sort} onChange={(e) => set({ sort: e.target.value })}><option value="name">Name</option><option value="contact">Last contact</option><option value="overdue">Most overdue</option></select></label>
       </div>
       {list.length ? <ul className="list">{list.map((p) => (
-        <li key={p.id}><a href={`#/person/${p.id}`}><span><b>{p.name}</b>{p.nickname && ` (${p.nickname})`}{p.role && <span className="muted"> · {p.role}</span>}</span><span className="muted small">{lastContact(p)}{p.is_due && <span className="badge">due</span>}</span></a></li>
+        <li key={p.id}><a href={`#/person/${p.id}`}><span><b>{p.name}</b>{p.nickname && ` (${p.nickname})`}{p.role && <span className="muted"> · {p.role}</span>}</span><span className="muted small">{lastContact(p)}{p.days_to_birthday != null && p.days_to_birthday <= 7 && !p.archived && <span className="badge plain" title={birthdaySoon(p)}>🎂 {p.days_to_birthday ? p.days_to_birthday + 'd' : 'today'}</span>}{p.is_due && <span className="badge">due</span>}</span></a></li>
       ))}</ul> : <p className="empty">{data.people.length ? 'Nobody matches.' : 'Nobody here yet.'}</p>}
     </>
   );
 }
 
 // ---------- One person ----------
-type FieldType = 'text' | 'area' | 'date' | 'number' | 'tier' | 'tags';
-type FieldKey = 'name' | 'nickname' | 'role' | 'how_met' | 'met_on' | 'working_on' | 'contact_handle' | 'tier' | 'cadence_days' | 'next_step' | 'next_step_due' | 'snoozed_until' | 'tags';
+type FieldType = 'text' | 'area' | 'date' | 'number' | 'tier' | 'tags' | 'bday';
+type FieldKey = 'name' | 'nickname' | 'role' | 'how_met' | 'met_on' | 'working_on' | 'contact_handle' | 'tier' | 'cadence_days' | 'next_step' | 'next_step_due' | 'snoozed_until' | 'tags' | 'birthday' | 'birthday_plan';
 type FieldDef = { key: FieldKey; label: string; type: FieldType; hint?: string };
 const F: Record<FieldKey, FieldDef> = {
   name: { key: 'name', label: 'Name', type: 'text' }, nickname: { key: 'nickname', label: 'Nickname', type: 'text' }, role: { key: 'role', label: 'Role', type: 'text', hint: 'MAE year 3, robotics team' },
@@ -105,8 +118,17 @@ const F: Record<FieldKey, FieldDef> = {
   how_met: { key: 'how_met', label: 'How you met', type: 'text', hint: 'Robotics intro meeting, at the atrium' }, met_on: { key: 'met_on', label: 'Date', type: 'date' },
   next_step: { key: 'next_step', label: 'Next step', type: 'text', hint: 'Send him the actuator paper' }, next_step_due: { key: 'next_step_due', label: 'By', type: 'date' },
   contact_handle: { key: 'contact_handle', label: 'Contact', type: 'text', hint: 'Telegram, WhatsApp, WeChat or email' },
+  birthday: { key: 'birthday', label: 'Birthday', type: 'bday', hint: '14 Mar, or 14 Mar 2005 with the year' },
+  birthday_plan: { key: 'birthday_plan', label: 'Plan', type: 'area', hint: 'What will you do? e.g. dinner and a book on control systems' },
   cadence_days: { key: 'cadence_days', label: 'Remind every (days)', type: 'number', hint: 'Empty = the tier default' }, snoozed_until: { key: 'snoozed_until', label: 'Snoozed until', type: 'date' },
 };
+// Turns a form's text into column values. The birthday text fills three columns.
+function toValues(k: FieldKey, s: string): Record<string, unknown> {
+  if (k !== 'birthday') return { [k]: fromText(F[k].type, s) };
+  const b = s.trim() ? parseBirthday(s) : null;
+  return { birthday_month: b?.birthday_month ?? null, birthday_day: b?.birthday_day ?? null, birth_year: b?.birth_year ?? null, birthday_wished_year: null };
+}
+const badBirthday = (s: string | undefined) => !!s?.trim() && !parseBirthday(s);
 const asText = (v: unknown) => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);
 const fromText = (type: FieldType, s: string) => type === 'tags' ? parseTags(s) : !s.trim() ? null : type === 'number' ? Number(s) : s.trim();
 const nice = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -123,17 +145,19 @@ function Input({ def, value, onChange, autoFocus }: { def: FieldDef; value: stri
 // One card per topic. "Edit" opens all of its fields at once, and one Save stores them together.
 function Block({ p, heading, fields, children, empty, extra }: { p: Person; heading?: string; fields: FieldKey[]; children: ReactNode; empty: boolean; extra?: ReactNode }) {
   const { busy, save } = useStore(), [draft, setDraft] = useState<Record<string, string> | null>(null);
-  const open = () => setDraft(Object.fromEntries(fields.map((k) => [k, asText(p[k])])));
+  const open = () => setDraft(Object.fromEntries(fields.map((k) => [k, k === 'birthday' ? formatBirthday(p) : asText(p[k])])));
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (await save(() => updatePerson(p.id, Object.fromEntries(fields.map((k) => [k, fromText(F[k].type, draft![k])]))))) setDraft(null);
+    if (badBirthday(draft!.birthday)) return;
+    if (await save(() => updatePerson(p.id, Object.assign({}, ...fields.map((k) => toValues(k, draft![k])))))) setDraft(null);
   }
   return (
     <section className="card block">
       {(heading || !draft) && <div className="block-head">{heading && <h2>{heading}</h2>}{!draft && !empty && <button type="button" className="small-btn" onClick={open}>Edit</button>}</div>}
       {draft ? (
         <form onSubmit={submit}>
-          <div className="block-fields">{fields.map((k, i) => <label key={k} className={F[k].type === 'area' ? 'full' : ''}>{F[k].label}<Input def={F[k]} value={draft[k]} autoFocus={i === 0} onChange={(v) => setDraft({ ...draft, [k]: v })} /></label>)}</div>
+          <div className="block-fields">{fields.map((k, i) => <label key={k} className={F[k].type === 'area' ? 'full' : ''}>{F[k].label}<Input def={F[k]} value={draft[k]} autoFocus={i === 0} onChange={(v) => setDraft({ ...draft, [k]: v })} />
+            {k === 'birthday' && badBirthday(draft[k]) && <span className="field-error">Write it like 14 Mar, or 14 Mar 2005.</span>}</label>)}</div>
           <div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div>
         </form>
       ) : empty ? <button type="button" className="add-link" onClick={open}>+ Add {(heading ?? F[fields[0]].label).toLowerCase()}</button> : <>{children}{extra}</>}
@@ -170,6 +194,11 @@ export function PersonPage({ id }: { id: string }) {
             extra={<button type="button" className="small-btn" disabled={busy} onClick={() => save(() => updatePerson(p.id, { next_step: null, next_step_due: null }))}>Mark done</button>}>
             <p>{p.next_step}{p.next_step_due && <span className="muted"> · by {nice(p.next_step_due)}</span>}</p>
           </Block>
+          <Block p={p} heading="Birthday" fields={['birthday', 'birthday_plan']} empty={!p.birthday_month}
+            extra={p.days_to_birthday != null && p.days_to_birthday <= 7 && !p.birthday_wished && !p.archived ? <button type="button" className="small-btn" disabled={busy} onClick={() => save(() => wishBirthday(p))}>✅ Wished</button> : null}>
+            <p>{formatBirthday(p)} <span className={p.days_to_birthday! <= 7 ? 'soon' : 'muted'}>· {birthdaySoon(p)}{p.birthday_wished && ', wished ✓'}</span></p>
+            <p className={p.birthday_plan ? 'notes' : 'muted'}>🎁 {p.birthday_plan || 'No plan yet'}</p>
+          </Block>
           <Block p={p} heading="How you met" fields={['how_met', 'met_on']} empty={!p.how_met && !p.met_on}>
             <p>{p.how_met || <span className="muted">No story yet</span>}{p.met_on && <span className="muted"> · {nice(p.met_on)}</span>}</p>
           </Block>
@@ -205,17 +234,20 @@ function TalkItem({ t }: { t: Talk }) {
 }
 
 // ---------- Add ----------
-const ADD_MAIN: FieldKey[] = ['name', 'how_met', 'working_on', 'tier'], ADD_MORE: FieldKey[] = ['role', 'nickname', 'met_on', 'tags', 'next_step', 'next_step_due', 'contact_handle', 'cadence_days'];
+const ADD_MAIN: FieldKey[] = ['name', 'how_met', 'working_on', 'tier'], ADD_MORE: FieldKey[] = ['role', 'nickname', 'met_on', 'birthday', 'tags', 'next_step', 'next_step_due', 'contact_handle', 'cadence_days'];
 
 export function AddPage() {
   const { busy, save } = useStore(), [form, setForm] = useState<Partial<Record<FieldKey, string>>>({ tier: 'regular', met_on: today() });
   async function submit(e: FormEvent) {
     e.preventDefault();
     let id = '';
-    const values = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, fromText(F[k as FieldKey].type, v)]));
+    if (badBirthday(form.birthday)) return;
+    const values = Object.assign({}, ...Object.entries(form).map(([k, v]) => toValues(k as FieldKey, v)));
+    if (!form.birthday?.trim()) delete values.birthday_wished_year;
     if (await save(async () => { id = (await ok(supabase.from('people').insert(values).select('id').single())).id; })) go('person/' + id);
   }
-  const input = (k: FieldKey) => <label key={k}>{k === 'met_on' ? 'Met on' : k === 'next_step_due' ? 'Next step by' : F[k].label}<Input def={F[k]} value={form[k] ?? ''} onChange={(v) => setForm({ ...form, [k]: v })} /></label>;
+  const input = (k: FieldKey) => <label key={k}>{k === 'met_on' ? 'Met on' : k === 'next_step_due' ? 'Next step by' : F[k].label}<Input def={F[k]} value={form[k] ?? ''} onChange={(v) => setForm({ ...form, [k]: v })} />
+    {k === 'birthday' && badBirthday(form[k]) && <span className="field-error">Write it like 14 Mar, or 14 Mar 2005.</span>}</label>;
   return (
     <>
       <h1>Add someone</h1>

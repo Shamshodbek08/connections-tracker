@@ -1,6 +1,7 @@
 // Shared by both functions: dates, database access, message text.
 import { Api, InlineKeyboard } from 'grammy';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { birthdaySoon } from './birthday.ts';
 
 // deno-lint-ignore no-explicit-any
 export type Row = Record<string, any>;
@@ -54,8 +55,25 @@ export const lastContact = (p: Row) => p.last_contact_on ? `last contact ${ago(p
 export const duePeople = (db: Db, owner: string): Promise<Row[]> =>
   ok(db.from('people_due').select('*').eq('owner_id', owner).order('urgency', { ascending: false }).order('tier_rank').order('name'));
 
-export function dueMessage(people: Row[], max: number) {
-  if (!people.length) return { html: 'All caught up today. ✨', keyboard: undefined };
+// Birthdays the reminder should mention today: 7, 3, 1 days before and on the day for close people, fewer for others.
+export const birthdayAlerts = (db: Db, owner: string): Promise<Row[]> =>
+  ok(db.from('people_status').select('*').eq('owner_id', owner).eq('birthday_alert', true).order('days_to_birthday').order('name'));
+
+// The 21:00 message and /due: upcoming birthdays first, then who to reach out to.
+export function reminderMessage(people: Row[], birthdays: Row[], max: number) {
+  const due = dueMessage(people, max, birthdays.length > 0);
+  if (!birthdays.length) return due;
+  const keyboard = new InlineKeyboard();
+  const lines = birthdays.map((p) => {
+    keyboard.text(cut(`🎁 Plan · ${p.name}`, 30), `b:${p.id}`).text(cut(`✅ Wished · ${p.name}`, 30), `g:${p.id}`).row();
+    return `🎂 <b>${esc(p.name)}</b> ${birthdaySoon(p)}\n    🎁 ${p.birthday_plan ? esc(cut(p.birthday_plan, 200)) : 'No plan yet'}`;
+  });
+  for (const row of due.keyboard?.inline_keyboard ?? []) if (row.length) keyboard.row(...row);
+  return { html: `<b>Birthdays</b>\n${lines.join('\n')}${due.html ? '\n\n' + due.html : ''}`, keyboard };
+}
+
+export function dueMessage(people: Row[], max: number, quiet = false) {
+  if (!people.length) return { html: quiet ? '' : 'All caught up today. ✨', keyboard: undefined };
   const shown = people.slice(0, max), keyboard = new InlineKeyboard();
   const blocks = shown.map((p, i) => {
     keyboard.text(`${i + 1} ✅ Done`, `d:${p.id}`).text(`${i + 1} ⏰ +3 days`, `z:${p.id}`).text(`${i + 1} 📝 Note`, `o:${p.id}`).row();
@@ -94,7 +112,7 @@ export async function runDigest(db: Db, api: Api, opts: { force?: boolean; weekl
       if (!opts.force) status = (await ok(db.from('digest_log').select('*').eq('owner_id', owner_id).eq('day', day)))[0]?.status ?? '';
       if (status === 'sent') continue;
       if (status !== 'weekly_failed') {
-        const m = dueMessage(await duePeople(db, owner_id), 5);
+        const m = reminderMessage(await duePeople(db, owner_id), await birthdayAlerts(db, owner_id), 5);
         await send(api, chat, m.html, m.keyboard);
         status = 'weekly_failed'; // from here on only the weekly part can still fail
       }

@@ -1,7 +1,8 @@
 // Everything the Telegram bot can do. One call to handleUpdate per message or button tap.
 import { Api, InlineKeyboard } from 'grammy';
 import type { Update } from 'grammy/types';
-import { addDays, ago, cut, type Db, dueMessage, duePeople, esc, isDate, KINDS, lastContact, ok, type Row, send, TIERS, today } from './core.ts';
+import { birthdaySoon, formatBirthday, parseBirthday } from './birthday.ts';
+import { addDays, ago, birthdayAlerts, cut, type Db, duePeople, esc, isDate, KINDS, lastContact, ok, reminderMessage, type Row, send, TIERS, today } from './core.ts';
 
 const HELP = `<b>Connections</b>
 /add: add someone step by step
@@ -16,13 +17,16 @@ const HELP = `<b>Connections</b>
 /edit Ali: change any detail
 /tag Ali robotics startup
 /archive Ali: stop reminders
+/birthday Ali 14 Mar: set a birthday (year optional)
+/birthdays: the next 30 days
 /tips: networking tips
 /cancel: stop what we're doing`;
 
-const FIELDS: [string, string][] = [['name', 'Name'], ['nickname', 'Nickname'], ['role', 'Role'], ['working_on', 'Notes'], ['how_met', 'How you met'], ['met_on', 'Met on'], ['contact_handle', 'Contact'], ['tier', 'Tier'], ['cadence_days', 'Reminder every (days)'], ['next_step', 'Next step'], ['next_step_due', 'Next step date'], ['tags', 'Tags']];
+const FIELDS: [string, string][] = [['name', 'Name'], ['nickname', 'Nickname'], ['role', 'Role'], ['working_on', 'Notes'], ['how_met', 'How you met'], ['met_on', 'Met on'], ['contact_handle', 'Contact'], ['tier', 'Tier'], ['cadence_days', 'Reminder every (days)'], ['next_step', 'Next step'], ['next_step_due', 'Next step date'], ['tags', 'Tags'], ['birthday', 'Birthday'], ['birthday_plan', 'Birthday plan']];
+const BIRTHDAY_HINT = 'like 14 Mar, or 14 Mar 2005 with the year';
 const DATE_FIELDS = ['met_on', 'next_step_due'];
 const WHOLE_NAME = ['who', 'edit', 'archive']; // commands where everything after the command is the name
-const EXAMPLE: Record<string, string> = { log: '/log Ali coffee, talked about his UROP', who: '/who Ali', next: '/next Ali send him the drone paper', snooze: '/snooze Ali 7', edit: '/edit Ali', tag: '/tag Ali robotics startup', archive: '/archive Ali' };
+const EXAMPLE: Record<string, string> = { log: '/log Ali coffee, talked about his UROP', who: '/who Ali', next: '/next Ali send him the drone paper', snooze: '/snooze Ali 7', edit: '/edit Ali', tag: '/tag Ali robotics startup', archive: '/archive Ali', birthday: '/birthday Ali 14 Mar' };
 
 export const parseTags = (s: string) => [...new Set(s.toLowerCase().split(/[\s,]+/).map((t) => t.replace(/^#+/, '')).filter(Boolean))];
 
@@ -96,6 +100,7 @@ class Conversation {
     if (!rows.length) throw new Error('person not found while saving');
     return rows[0];
   }
+  async status(id: string): Promise<Row | undefined> { return (await ok(this.db.from('people_status').select('*').eq('owner_id', this.owner).eq('id', id)))[0]; }
   async session(): Promise<Row | undefined> {
     const s = (await ok(this.db.from('bot_sessions').select('*').eq('chat_id', this.chat)))[0];
     return s && Date.now() - Date.parse(s.updated_at) < 30 * 60e3 ? s : undefined;
@@ -121,7 +126,8 @@ class Conversation {
     if (name === 'add') return this.add(args);
     if (name === 'list') return this.list(args);
     if (name === 'tips') return this.tips();
-    if (name === 'due') { const m = dueMessage(await duePeople(this.db, this.owner), 10); return this.say(m.html, m.keyboard); }
+    if (name === 'birthdays') return this.birthdays();
+    if (name === 'due') { const m = reminderMessage(await duePeople(this.db, this.owner), await birthdayAlerts(this.db, this.owner), 10); return this.say(m.html, m.keyboard); }
     if (!EXAMPLE[name]) return this.say("I don't know that command. /help shows all of them.");
     if (!args) return this.say(`Who? For example: ${EXAMPLE[name]}`);
 
@@ -142,6 +148,7 @@ class Conversation {
   async run(cmd: string, p: Row, rest: string): Promise<void> {
     const name = `<b>${esc(p.name)}</b>`;
     if (cmd === 'who') return this.card(p);
+    if (cmd === 'birthday') return rest ? this.saveField(p.id, 'birthday', rest, false) : this.birthdayCard(p);
     if (cmd === 'log') { const l = parseLog(rest); return this.log(p, l.kind, l.note); }
     if (cmd === 'edit') {
       const k = new InlineKeyboard();
@@ -210,12 +217,21 @@ class Conversation {
     return TIERS.includes(text.toLowerCase()) ? this.create({ ...d, tier: text.toLowerCase() }) : this.ask('tier', d);
   }
 
-  async saveField(id: string, field: string, text: string): Promise<void> {
+  async saveField(id: string, field: string, text: string, inSession = true): Promise<void> {
     const label = FIELDS.find((f) => f[0] === field)![1], empty = text === '-';
     const retry = (why: string) => this.say(`${why} Please send it again, or /cancel.`);
     if (field === 'name' && (empty || text.length > 120)) return retry('A name needs 1 to 120 characters.');
     if (!empty && DATE_FIELDS.includes(field) && !isDate(text)) return retry("That isn't a date like 2027-01-10.");
     if (!empty && field === 'cadence_days' && !(/^\d{1,4}$/.test(text) && +text >= 1 && +text <= 3650)) return retry('I need a number of days from 1 to 3650.');
+    if (field === 'birthday') {
+      const b = /^(-|clear|none)$/i.test(text) ? null : parseBirthday(text);
+      if (!b && text !== '-' && !/^(clear|none)$/i.test(text)) return this.say(`I couldn't read “${esc(cut(text, 60))}” as a birthday. Write it ${BIRTHDAY_HINT}.${inSession ? ' Please send it again, or /cancel.' : ''}`);
+      const p = await this.update(id, { birthday_month: b?.birthday_month ?? null, birthday_day: b?.birthday_day ?? null, birth_year: b?.birth_year ?? null, birthday_wished_year: null });
+      if (inSession) await this.quietly(this.clearSession());
+      if (!b) return this.say(`Saved ✓ <b>${esc(p.name)}</b>, birthday cleared`);
+      const st = await this.status(id);
+      return this.say(`Saved ✓ <b>${esc(p.name)}</b>, birthday: ${formatBirthday(p)}${st ? ` · ${birthdaySoon(st)}` : ''}`, new InlineKeyboard().text(p.birthday_plan ? '🎁 Change the plan' : '🎁 Add a plan', `b:${id}`));
+    }
     const value = field === 'tags' ? (empty ? [] : parseTags(text)) : empty ? null : field === 'cadence_days' ? +text : text;
     const p = await this.update(id, { [field]: value });
     await this.quietly(this.clearSession());
@@ -259,6 +275,7 @@ class Conversation {
 
   // ---- reading ----
   async card(p: Row): Promise<void> {
+    const st = await this.status(p.id);
     const talks: Row[] = await ok(this.db.from('interactions').select('*').eq('owner_id', this.owner).eq('person_id', p.id).order('happened_on', { ascending: false }).order('created_at', { ascending: false }).limit(3));
     const line = (label: string, v: unknown) => v ? `${label}: ${esc(cut(String(v), 600))}` : '';
     const lines = [
@@ -268,6 +285,7 @@ class Conversation {
       `Last contact: ${p.last_contact_on ? `${p.last_contact_on} (${ago(p.last_contact_on)})` : 'none yet'}`,
       line('Next step', p.next_step && p.next_step + (p.next_step_due ? ` (by ${p.next_step_due})` : '')),
       line('Snoozed until', p.snoozed_until > today() && p.snoozed_until), line('Tags', p.tags.join(', ')),
+      line('Birthday', st?.birthday_month && `${formatBirthday(st)} · ${birthdaySoon(st)}`), line('Birthday plan', st?.birthday_month && p.birthday_plan),
     ].filter(Boolean);
     if (talks.length) lines.push('', '<b>Last conversations</b>', ...talks.map((t) => `${t.happened_on}, ${t.kind}${t.note ? `: ${esc(cut(t.note, 300))}` : ''}`));
     return this.say(lines.join('\n'));
@@ -279,6 +297,31 @@ class Conversation {
     if (!people.length) return this.say(f ? `Nobody matches “${esc(cut(f, 100))}”. You can filter by a tag, or by close, regular, light or archived.` : 'Your list is empty. Add someone with /add');
     const groups = TIERS.map((t) => ({ title: t[0].toUpperCase() + t.slice(1), g: people.filter((p) => p.tier === t) })).filter((x) => x.g.length);
     return this.say(groups.map(({ title, g }) => `<b>${title} (${g.length})</b>\n${g.map((p) => `• ${esc(p.name)}${p.role ? ` · ${esc(cut(p.role, 80))}` : ''}, ${lastContact(p)}`).join('\n')}`).join('\n\n'));
+  }
+
+  async birthdayCard(p: Row): Promise<void> {
+    const st = await this.status(p.id), name = `<b>${esc(p.name)}</b>`, k = new InlineKeyboard();
+    if (!st?.birthday_month) return this.say(`No birthday saved for ${name}. Send it ${BIRTHDAY_HINT}, for example: /birthday ${esc(p.name)} 14 Mar`);
+    k.text(p.birthday_plan ? '🎁 Change the plan' : '🎁 Add a plan', `b:${p.id}`);
+    if (!st.birthday_wished) k.text('✅ Wished', `g:${p.id}`);
+    return this.say(`🎂 ${name}: ${formatBirthday(st)} · ${birthdaySoon(st)}${st.birthday_wished ? ', already wished ✓' : ''}\n🎁 ${p.birthday_plan ? esc(cut(p.birthday_plan, 600)) : 'No plan yet'}`, k);
+  }
+
+  async birthdays(): Promise<void> {
+    const rows: Row[] = await ok(this.db.from('people_status').select('*').eq('owner_id', this.owner).eq('archived', false).lte('days_to_birthday', 30).order('days_to_birthday').order('name'));
+    if (!rows.length) return this.say(`No birthdays in the next 30 days. Add one with ${EXAMPLE.birthday}`);
+    return this.say(`<b>Birthdays in the next 30 days</b>\n${rows.map((p) => `🎂 <b>${esc(p.name)}</b>, ${birthdaySoon(p)}${p.birthday_wished ? ' ✓' : ''}\n    🎁 ${p.birthday_plan ? esc(cut(p.birthday_plan, 200)) : 'No plan yet'}`).join('\n')}`);
+  }
+
+  // "Wished": logs the birthday message as a conversation and stops this year's birthday reminders.
+  async wished(p: Row): Promise<void> {
+    const st = await this.status(p.id), name = `<b>${esc(p.name)}</b>`;
+    if (!st?.next_birthday) return this.say(`No birthday saved for ${name}.`);
+    const year = +String(st.next_birthday).slice(0, 4);
+    await this.update(p.id, { birthday_wished_year: year });
+    const { error } = await this.db.from('interactions').insert({ owner_id: this.owner, person_id: p.id, kind: 'message', note: '🎂 Birthday wishes', happened_on: today(), dedupe_key: `bday:${p.id}:${year}` });
+    if (error && error.code !== '23505') throw error;
+    return this.say(`🎂 Logged ✓ birthday wishes for ${name}. No more birthday reminders for them this year.`);
   }
 
   async tips(): Promise<void> {
@@ -322,6 +365,8 @@ class Conversation {
       await this.say(`Snoozed ✓ ${name} until ${until}`);
       return this.dropRow(message, p.id);
     }
+    if (op === 'b') { await this.setSession('edit', null, { person: p.id, field: 'birthday_plan' }); return this.say(`What will you do for ${name}'s birthday?${p.birthday_plan ? `\nNow: ${esc(cut(p.birthday_plan, 600))}` : ''}\n\nFor example: dinner and a book on control systems. Send - to clear it.`); }
+    if (op === 'g') { await this.wished(p); return this.dropRow(message, p.id); }
     if (op === 'o') { await this.setSession('note_new', null, { person: p.id }); return this.say(`What did you talk about with ${name}? I'll log it for today.`); }
     if (op === 'n') { await this.update(p.id, { next_step: null, next_step_due: null }); return this.say(`Next step cleared ✓ ${name}`); }
     if (op === 'x') { await this.update(p.id, { archived: true }); return this.say(`Archived ✓ ${name}. No more reminders.`, new InlineKeyboard().text('Bring back', `r:${p.id}`)); }
@@ -331,8 +376,8 @@ class Conversation {
       const [field, label] = FIELDS[+a];
       if (field === 'tier') return this.say(`New tier for ${name}?`, new InlineKeyboard().text('Close', `t:close:${p.id}`).text('Regular', `t:regular:${p.id}`).text('Light', `t:light:${p.id}`));
       await this.setSession('edit', null, { person: p.id, field });
-      const now = Array.isArray(p[field]) ? p[field].join(', ') : p[field];
-      return this.say(`${label} for ${name} is ${now ? `now: ${esc(cut(String(now), 600))}` : 'empty'}\n\nSend the new value${DATE_FIELDS.includes(field) ? ' as YYYY-MM-DD' : ''}${field === 'name' ? '' : ', or - to clear it'}.`);
+      const now = field === 'birthday' ? formatBirthday(p) : Array.isArray(p[field]) ? p[field].join(', ') : p[field];
+      return this.say(`${label} for ${name} is ${now ? `now: ${esc(cut(String(now), 600))}` : 'empty'}\n\nSend the new value${DATE_FIELDS.includes(field) ? ' as YYYY-MM-DD' : field === 'birthday' ? `, ${BIRTHDAY_HINT}` : ''}${field === 'name' ? '' : ', or - to clear it'}.`);
     }
     return expired();
   }

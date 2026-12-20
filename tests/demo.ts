@@ -13,6 +13,9 @@ await s.pg.exec(`insert into interactions (owner_id, person_id, happened_on, kin
  union all select '${USER}', id, hkt_today() - 50, 'message', 'Sent her the compiler book link' from people where name = 'Mei Lin'
  union all select '${USER}', id, hkt_today() - 3, 'event', 'Hall dinner' from people where name = 'Sofia Rossi'
  union all select '${USER}', id, hkt_today() - 4, 'call', 'Quick call about internships' from people where name = 'Daniel Okafor'`);
+await s.pg.exec(`update people set birthday_month = extract(month from hkt_today() + 3), birthday_day = extract(day from hkt_today() + 3), birth_year = 2004, birthday_plan = 'Dinner at the dim sum place and a book on control systems' where name = 'Ali Khan';
+ update people set birthday_month = extract(month from hkt_today() + 1), birthday_day = extract(day from hkt_today() + 1) where name = 'Sofia Rossi';
+ update people set birthday_month = 7, birthday_day = 4 where name = 'Mei Lin'`);
 // Test switch: GET /fail/people makes saves to that table fail, GET /fail/ turns it off.
 import http from 'node:http';
 http.createServer((q, r) => { s.state.fail = q.url!.replace('/fail/', ''); r.writeHead(200, { 'Access-Control-Allow-Origin': '*' }).end('ok') }).listen(54998, '127.0.0.1');

@@ -12,6 +12,8 @@ export interface Person {
   working_on: string | null; details: string | null; contact_handle: string | null; tier: Tier; cadence_days: number | null; last_contact_on: string | null;
   next_step: string | null; next_step_due: string | null; snoozed_until: string | null; tags: string[]; archived: boolean; created_at: string;
   due_on: string; days_overdue: number; urgency: number; tier_rank: number; is_due: boolean;
+  birthday_month: number | null; birthday_day: number | null; birth_year: number | null; birthday_plan: string | null; birthday_wished_year: number | null;
+  next_birthday: string | null; days_to_birthday: number | null; turns: number | null; birthday_wished: boolean; birthday_alert: boolean;
 }
 export interface Talk { id: string; person_id: string; happened_on: string; kind: string; note: string | null; created_at: string }
 export interface Tip { id: string; category: 'build' | 'avoid' | 'remember'; body: string; sort_order: number }
@@ -65,3 +67,15 @@ export const addTalk = (values: Partial<Talk> & { dedupe_key?: string }) => ok(s
 
 // Same order as the Telegram digest.
 export const duePeople = (people: Person[]) => people.filter((p) => p.is_due).sort((a, b) => b.urgency - a.urgency || a.tier_rank - b.tier_rank || a.name.localeCompare(b.name));
+
+// Birthdays in the next 7 days that haven't been wished yet, soonest first.
+export const soonBirthdays = (people: Person[]) => people.filter((p) => !p.archived && !p.birthday_wished && p.days_to_birthday != null && p.days_to_birthday <= 7)
+  .sort((a, b) => a.days_to_birthday! - b.days_to_birthday! || a.name.localeCompare(b.name));
+
+// "Wished": stops this year's birthday reminders and logs the message as a conversation (once, also if the bot logged it first).
+export async function wishBirthday(p: Person) {
+  const year = +p.next_birthday!.slice(0, 4);
+  await updatePerson(p.id, { birthday_wished_year: year });
+  try { await addTalk({ person_id: p.id, kind: 'message', note: '🎂 Birthday wishes', happened_on: today(), dedupe_key: `bday:${p.id}:${year}` }); }
+  catch (e) { if ((e as { code?: string }).code !== '23505') throw e; }
+}

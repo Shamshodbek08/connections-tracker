@@ -6,6 +6,8 @@ import { startServer, USER, OTHER } from './server.ts';
 import { dailyDigest } from '../supabase/functions/_shared/digest.ts';
 import { telegramBot } from '../supabase/functions/_shared/telegram.ts';
 import { findPeople, parseLog } from '../supabase/functions/_shared/bot.ts';
+import { parseBirthday } from '../supabase/functions/_shared/birthday.ts';
+import fs from 'node:fs';
 
 const s = await startServer();
 const sent: { method: string; body: any }[] = [];
@@ -83,7 +85,7 @@ test('/next, /snooze, /tag, /edit, /archive, /who, /list, /tips', async () => {
   assert.match(await say('/next Ali send paper by 2027-01-10'), /send paper \(by 2027-01-10\)/); assert.equal((await person('Ali')).nsd, '2027-01-10'); assert.match(await say('/next Ali x by 2027-02-31'), /Nothing was saved/); assert.equal((await person('Ali')).next_step, 'send paper');
   assert.match(await say('/snooze Ali 7'), /Snoozed ✓/); assert.equal((await person('Ali')).sd, 7); assert.match(await say('/snooze Ali soon'), /how many days/);
   await say('/tag Ali #Robotics startup'); await say('/tag ali startup'); assert.deepEqual((await person('Ali')).tags, ['robotics', 'startup']);
-  assert.match(await say('/edit Ali'), /What should I change/); const labels = buttons(); assert.equal(labels.length, 12);
+  assert.match(await say('/edit Ali'), /What should I change/); const labels = buttons(); assert.equal(labels.length, 14);
   assert.match(await tap(labels.find((b) => b.text === 'Role')!.callback_data), /is empty/); assert.match(await say('MAE year 3'), /Saved ✓ <b>Ali<\/b>, role: MAE year 3/);
   await tap(labels.find((b) => b.text === 'Met on')!.callback_data); assert.match(await say('yesterday'), /isn't a date/); assert.match(await say('2026-09-01'), /Saved ✓/);
   await tap(labels.find((b) => b.text.startsWith('Reminder'))!.callback_data); assert.match(await say('0'), /1 to 3650/); assert.match(await say('9'), /Saved ✓/); assert.equal((await person('Ali')).cadence_days, 9);
@@ -116,4 +118,27 @@ test('weekly summary, and long lists are split', async () => {
   await say('/add Ali | x'); await say('/log Ali coffee hi'); await s.pg.exec(`insert into people (owner_id, name, role, met_on) select '${USER}', 'Person ' || i, repeat('r', 70), hkt_today() - 300 from generate_series(1, 120) i`);
   sent.length = 0; assert.equal((await digest({ force: true, weekly: true })).status, 200); assert.match(texts().at(-1)!, /Talked to: 1, Ali\nNew people: 121, Ali/); assert.equal(texts().at(-1)!.match(/•/g)!.length, 3);
   await say('/list'); assert.ok(texts().length > 2); assert.equal(texts().join('\n').match(/•/g)!.length, 121);
+});
+test('birthday dates are read in the common ways; the website uses the same code', () => {
+  const b = (t: string) => { const x = parseBirthday(t); return x && [x.birthday_day, x.birthday_month, x.birth_year]; };
+  assert.deepEqual(b('14 Mar'), [14, 3, null]); assert.deepEqual(b('March 14, 2005'), [14, 3, 2005]); assert.deepEqual(b('14th march 2005'), [14, 3, 2005]); assert.deepEqual(b('14/3'), [14, 3, null]);
+  assert.deepEqual(b('14.03.2005'), [14, 3, 2005]); assert.deepEqual(b('2005-03-14'), [14, 3, 2005]); assert.deepEqual(b('29 Feb'), [29, 2, null]);
+  for (const bad of ['30 Feb', '29 Feb 2001', '31 Apr', '14 Ma', 'soon', '14', '1 Jan 1800', '']) assert.equal(parseBirthday(bad), null, bad);
+  assert.equal(fs.readFileSync(new URL('../web/src/birthday.ts', import.meta.url), 'utf8'), fs.readFileSync(new URL('../supabase/functions/_shared/birthday.ts', import.meta.url), 'utf8'), 'web/src/birthday.ts must be a copy');
+});
+test('/birthday, /birthdays, /who, the plan, and the 21:00 birthday section with working buttons', async () => {
+  await say('/add Ali Khan | x | y | close'); await say('/add Bo | x | y | light');
+  const d = (await q(`select (hkt_today() + 3)::text d`))[0].d, mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(5, 7) - 1], when = `${+d.slice(8)} ${mon}`;
+  assert.match(await say('/birthday Ali Khan'), /No birthday saved/); assert.match(await say('/birthday Ali soon'), /couldn't read “soon”/);
+  assert.match(await say(`/birthday Ali Khan ${when} 2005`), new RegExp(`Saved ✓ <b>Ali Khan</b>, birthday: ${when} 2005 · turns \\d+ in 3 days`)); assert.equal((await person('Ali Khan')).birth_year, 2005);
+  assert.match(await press('Add a plan'), /What will you do for <b>Ali Khan<\/b>'s birthday/); assert.match(await say('dinner and a book'), /Saved ✓ <b>Ali Khan<\/b>, birthday plan: dinner and a book/);
+  await say(`/birthday Bo ${when}`); assert.match(await say('/who ali'), new RegExp(`Birthday: ${when} 2005 · turns \\d+ in 3 days[\\s\\S]*Birthday plan: dinner and a book`));
+  assert.match(await say('/birthdays'), /Ali Khan<\/b>, turns \d+ in 3 days[\s\S]*dinner and a book[\s\S]*Bo<\/b>, birthday in 3 days[\s\S]*No plan yet/);
+  sent.length = 0; await digest({ force: true }); const text = texts()[0];
+  assert.match(text, /^<b>Birthdays<\/b>\n🎂 <b>Ali Khan<\/b> turns \d+ in 3 days/); assert.doesNotMatch(text, /Bo<\/b>/, 'light people only on the day'); assert.doesNotMatch(text, /All caught up/, 'birthdays alone are not "all caught up"');
+  const markup = sent.find((x) => x.method === 'sendMessage')!.body.reply_markup; assert.match(await press('Wished'), /Logged ✓ birthday wishes for <b>Ali Khan/);
+  assert.deepEqual(await q(`select kind, note from interactions`), [{ kind: 'message', note: '🎂 Birthday wishes' }]); assert.equal((await person('Ali Khan')).last_contact_on !== null, true);
+  const id = (await person('Ali Khan')).id; assert.match(await tap('g:' + id, markup), /Logged ✓/); assert.equal((await q('select * from interactions')).length, 1, 'wishes are logged once');
+  sent.length = 0; await digest({ force: true }); assert.doesNotMatch(texts()[0], /Birthdays/, 'no more birthday reminders after Wished');
+  await say('/edit Bo'); await tap(buttons().find((b) => b.text === 'Birthday')!.callback_data); assert.match(await say('31 Apr'), /couldn't read/); assert.match(await say('-'), /birthday cleared/); assert.equal((await person('Bo')).birthday_month, null);
 });

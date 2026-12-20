@@ -12,13 +12,14 @@ Built for one person (sign-ups are closed after the owner's account exists) and 
 - Add people in one line (`/add Ali | robotics intro | building a drone gimbal | close`) or step by step with buttons.
 - Log conversations in plain language: `/log Ali coffee, talked about his UROP`.
 - **A daily reminder at 21:00 (Hong Kong time)** lists up to five people who are due, most overdue first, each with **Done**, **+3 days** and **Note** buttons. On Sundays a weekly summary follows.
+- **Birthdays:** warnings before the day, plus a plan for what you'll do ("dinner and a book"), and a **✅ Wished** button that logs the message and stops that year's reminders.
 - Next steps with optional deadlines (`/next Ali send the paper by 2027-01-10`), snoozing, tags, archiving, and lookups (`/who`, `/list robotics`, `/due`).
 - Names are matched forgivingly: part of a name or a nickname is enough, and if several people match, the bot asks which one.
 
 **Web app**
-- **Due:** today's list, with the same buttons as the bot.
+- **Due:** upcoming birthdays (next 7 days) at the top, then today's list, with the same buttons as the bot.
 - **People:** search, then filter by tier or tag and sort by name, last contact or most overdue.
-- **Person page:** five cards (profile, notes, next step, how you met, keeping in touch), each edited in one step, plus the conversation history.
+- **Person page:** cards for profile, notes, next step, birthday, how you met and keeping in touch, each edited in one step, plus the conversation history.
 - **This week:** who you talked to, new people, and who is most overdue.
 - **Tips:** your own networking principles in three lists (build, avoid, remember), edited as one page.
 - **Settings:** reminder rhythm per tier, Telegram pairing, and a JSON backup download.
@@ -33,7 +34,9 @@ Built for one person (sign-ups are closed after the owner's account exists) and 
 
 Each person has a tier: **close** (every 18 days), **regular** (40) or **light** (100). These defaults can be changed in Settings, or for one person.
 
-A person becomes due when `last contact + tier days` has passed, or when their next step's deadline has passed. Snoozing hides them until a chosen date. Logging any conversation resets the clock. All of this is worked out by one database view (`people_status`), so the bot, the reminder and the website always agree.
+A person becomes due when `last contact + tier days` has passed, or when their next step's deadline has passed. Snoozing hides them until a chosen date. Logging any conversation resets the clock. **Birthdays** (day and month, year optional) appear in the 21:00 reminder 7, 3 and 1 days before and on the day for close people; 3, 1 and 0 days for regular; and on the day only for light. This keeps the reminders that matter without flooding you about acquaintances. 29 February counts as 28 February in other years.
+
+All of this is worked out by one database view (`people_status`), so the bot, the reminder and the website always agree.
 
 ## Architecture
 
@@ -95,7 +98,7 @@ If something stops working (no reminder, project paused, new bot token), see **[
 
 ```bash
 npm install
-npm test                 # 19 tests: privacy rules, due logic, schedule, every bot command
+npm test                 # 22 tests: privacy rules, due logic, birthdays, schedule, every bot command
 
 cd web && npm install
 npm run dev              # website against your Supabase project (needs web/.env.local)
@@ -115,4 +118,6 @@ npm run dev              # website against your Supabase project (needs web/.env
 | `/list`, `/list robotics`, `/list close` | Everyone, or filtered by tag or tier |
 | `/snooze Ali 7` | No reminders for 7 days |
 | `/edit Ali`, `/tag Ali robotics`, `/archive Ali` | Change any detail, add tags, stop reminders |
+| `/birthday Ali 14 Mar 2005` | Set a birthday (year optional); `/birthday Ali` shows it with plan buttons |
+| `/birthdays` | Birthdays in the next 30 days, with plans |
 | `/tips`, `/help`, `/cancel` | Networking tips, all commands, stop the current question |

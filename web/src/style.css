@@ -1,7 +1,7 @@
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f7f6f2, #171917); --card: light-dark(#fff, #212421); --ink: light-dark(#23302a, #e8ece8); --muted: light-dark(#5f6b64, #a2ada6);
-  --line: light-dark(#dedfd8, #363b37); --accent: light-dark(#2f6b51, #8cc9ab); --on-accent: light-dark(#fff, #12241b); --soft: light-dark(#e5eee8, #28362e); --bad: light-dark(#a5352b, #f0a099);
+  --line: light-dark(#dedfd8, #363b37); --accent: light-dark(#2f6b51, #8cc9ab); --on-accent: light-dark(#fff, #12241b); --soft: light-dark(#e5eee8, #28362e); --bad: light-dark(#a5352b, #f0a099); --warm: light-dark(#b45309, #f5b041);
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
@@ -56,6 +56,11 @@ form { display: grid; gap: 12px; justify-items: start; } form > * { width: 100%;
 .add-link { background: none; border: 1px dashed var(--line); color: var(--muted); width: 100%; text-align: left; } .add-link:hover { color: var(--accent); }
 .block-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; } .block-fields .full { grid-column: 1 / -1; }
 .notes { white-space: pre-line; line-height: 1.55; }
+
+.birthdays { border: 1px solid var(--line); border-left: 4px solid var(--warm); border-radius: 12px; padding: 12px 16px; margin-bottom: 16px; background: var(--card, transparent); }
+.birthdays h2 { margin: 0 0 6px; font-size: 1rem; } .birthdays ul { list-style: none; margin: 0; padding: 0; }
+.birthdays li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); } .birthdays li:first-child { border-top: 0; }
+.soon { color: var(--warm); font-weight: 600; } .field-error { color: var(--bad); font-size: .85rem; font-weight: 400; }
 
 @media (max-width: 640px) {
   nav { display: flex; position: fixed; top: auto; bottom: 0; left: 0; right: 0; gap: 0; padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); border-bottom: 0; justify-content: space-between; }

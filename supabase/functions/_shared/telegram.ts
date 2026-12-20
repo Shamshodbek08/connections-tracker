@@ -22,7 +22,7 @@ export async function telegramBot(req: Request, env: Env): Promise<Response> {
 async function setup(db: Db, api: Api, s: Row) {
   const me = await api.getMe();
   await api.setWebhook(`${s.project_url}/functions/v1/telegram-bot`, { secret_token: s.webhook_secret, allowed_updates: ['message', 'callback_query'], max_connections: 1 });
-  const commands = { add: 'Add someone', log: 'Log a conversation', who: 'Everything about someone', next: 'Set the next step', due: 'Who to reach out to', list: 'Everyone, by tier', snooze: 'Pause reminders', edit: 'Change details', tag: 'Add tags', archive: 'Stop reminders', tips: 'Networking tips', help: 'All commands' };
+  const commands = { add: 'Add someone', log: 'Log a conversation', who: 'Everything about someone', next: 'Set the next step', due: 'Who to reach out to', list: 'Everyone, by tier', snooze: 'Pause reminders', edit: 'Change details', tag: 'Add tags', archive: 'Stop reminders', birthday: 'Set a birthday', birthdays: 'Birthdays in the next 30 days', tips: 'Networking tips', help: 'All commands' };
   await api.setMyCommands(Object.entries(commands).map(([command, description]) => ({ command, description })));
   await ok(db.from('settings').update({ bot_username: me.username }).not('owner_id', 'is', null));
   return json(200, { bot: me.username });

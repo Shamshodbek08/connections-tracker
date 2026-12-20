@@ -55,3 +55,16 @@ test('the tips page is saved as one step, only for the signed-in account', async
   assert.equal((await me.from('tips').select('*')).data!.length, 2, 'nothing changed after the failed save');
   assert.equal((await other.from('tips').select('*')).data!.length, theirs); assert.ok((await anon.rpc('replace_tips', { p_tips: [] })).error);
 });
+test('birthdays: next date, age, reminder days by tier, "wished" stops them, bad dates refused', async () => {
+  await me.from('people').delete().neq('name', '');
+  const md = async (n: number) => { const d = await day(n); return { birthday_month: +d.slice(5, 7), birthday_day: +d.slice(8, 10) }; };
+  const row = async (name: string, tier: string, n: number, extra = {}) => status((await add({ name, tier, ...(await md(n)), ...extra })).id);
+  let x = await row('close in 7', 'close', 7, { birth_year: 2005 }); assert.equal(x.days_to_birthday, 7); assert.equal(x.birthday_alert, true); assert.equal(x.turns, +(await day(7)).slice(0, 4) - 2005);
+  for (const [tier, n, alert] of [['close', 5, false], ['close', 0, true], ['regular', 7, false], ['regular', 3, true], ['light', 1, false], ['light', 0, true]] as const) assert.equal((await row(`${tier} ${n}`, tier, n)).birthday_alert, alert, `${tier} ${n}`);
+  x = await row('passed', 'close', -1); assert.ok(x.days_to_birthday > 300, 'yesterday means next year');
+  x = await row('wished', 'close', 3); await me.from('people').update({ birthday_wished_year: +x.next_birthday.slice(0, 4) }).eq('id', x.id); x = await status(x.id); assert.equal(x.birthday_wished, true); assert.equal(x.birthday_alert, false);
+  x = await row('archived', 'close', 0, { archived: true }); assert.equal(x.birthday_alert, false);
+  assert.equal((await status((await add({ name: 'none' })).id)).days_to_birthday, null);
+  assert.deepEqual((await s.pg.query<any>(`select public.next_birthday(2, 29, '2027-03-01')::text a, public.next_birthday(2, 29, '2027-01-01')::text b, public.next_birthday(1, 1, '2026-12-31')::text c`)).rows[0], { a: '2028-02-29', b: '2027-02-28', c: '2027-01-01' });
+  for (const bad of [{ birthday_month: 2, birthday_day: 30 }, { birthday_month: 4, birthday_day: 31 }, { birthday_month: 3 }, { birth_year: 2000 }, { birthday_month: 13, birthday_day: 1 }]) assert.ok((await me.from('people').insert({ name: 'bad', ...bad })).error, JSON.stringify(bad));
+});
