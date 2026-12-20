@@ -19,7 +19,7 @@ const HELP = `<b>Connections</b>
 /tips: networking tips
 /cancel: stop what we're doing`;
 
-const FIELDS: [string, string][] = [['name', 'Name'], ['nickname', 'Nickname'], ['role', 'Role'], ['how_met', 'How met'], ['where_met', 'Where met'], ['met_on', 'Met on'], ['working_on', 'Working on'], ['details', 'Details'], ['contact_handle', 'Contact'], ['tier', 'Tier'], ['cadence_days', 'Reminder every (days)'], ['next_step', 'Next step'], ['next_step_due', 'Next step date'], ['tags', 'Tags']];
+const FIELDS: [string, string][] = [['name', 'Name'], ['nickname', 'Nickname'], ['role', 'Role'], ['working_on', 'Notes'], ['how_met', 'How you met'], ['met_on', 'Met on'], ['contact_handle', 'Contact'], ['tier', 'Tier'], ['cadence_days', 'Reminder every (days)'], ['next_step', 'Next step'], ['next_step_due', 'Next step date'], ['tags', 'Tags']];
 const DATE_FIELDS = ['met_on', 'next_step_due'];
 const WHOLE_NAME = ['who', 'edit', 'archive']; // commands where everything after the command is the name
 const EXAMPLE: Record<string, string> = { log: '/log Ali coffee, talked about his UROP', who: '/who Ali', next: '/next Ali send him the drone paper', snooze: '/snooze Ali 7', edit: '/edit Ali', tag: '/tag Ali robotics startup', archive: '/archive Ali' };
@@ -240,7 +240,7 @@ class Conversation {
     const k = new InlineKeyboard(), name = `<b>${esc(draft.name)}</b>`;
     if (step === 'name') return this.say("What's their name?");
     if (step === 'met') return this.say(`Where or how did you meet ${name}?`, k.text('Skip', 's:met'));
-    if (step === 'detail') return this.say(`One thing to remember about ${name}? For example, what they're working on.`, k.text('Skip', 's:detail'));
+    if (step === 'detail') return this.say(`A note about ${name}? For example, what they're working on or care about.`, k.text('Skip', 's:detail'));
     return this.say(`How close do you want to stay with ${name}?`, k.text('Close', 'w:close').text('Regular', 'w:regular').text('Light', 'w:light'));
   }
 
@@ -263,8 +263,7 @@ class Conversation {
     const line = (label: string, v: unknown) => v ? `${label}: ${esc(cut(String(v), 600))}` : '';
     const lines = [
       `<b>${esc(p.name)}</b>${p.nickname ? ` (${esc(p.nickname)})` : ''}${p.archived ? ' · archived' : ''}`,
-      line('Role', p.role), line('How met', [p.how_met, p.where_met].filter(Boolean).join(', ')), line('Met on', p.met_on),
-      line('Working on', p.working_on), line('Details', p.details), line('Contact', p.contact_handle),
+      line('Role', p.role), line('Notes', p.working_on), line('How you met', p.how_met), line('Met on', p.met_on), line('Contact', p.contact_handle),
       `Tier: ${p.tier}${p.cadence_days ? `, every ${p.cadence_days} days` : ''}`,
       `Last contact: ${p.last_contact_on ? `${p.last_contact_on} (${ago(p.last_contact_on)})` : 'none yet'}`,
       line('Next step', p.next_step && p.next_step + (p.next_step_due ? ` (by ${p.next_step_due})` : '')),

@@ -5,9 +5,9 @@ import { go, useStore } from './App';
 const title = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 // ---------- small shared pieces ----------
-function Confirm({ label, question, onYes }: { label: string; question: string; onYes: () => void }) {
+function Confirm({ label, question, onYes, danger, quiet }: { label: string; question: string; onYes: () => void; danger?: boolean; quiet?: boolean }) {
   const [asking, setAsking] = useState(false), { busy } = useStore();
-  if (!asking) return <button type="button" className="quiet" onClick={() => setAsking(true)}>{label}</button>;
+  if (!asking) return <button type="button" className={quiet ? 'quiet' : danger ? 'danger' : ''} onClick={() => setAsking(true)}>{label}</button>;
   return <span className="confirm">{question} <button type="button" className="danger" disabled={busy} onClick={onYes}>Yes</button> <button type="button" onClick={() => setAsking(false)}>No</button></span>;
 }
 
@@ -43,7 +43,7 @@ export function DuePage() {
 }
 
 function DueCard({ p }: { p: Person }) {
-  const { busy, save } = useStore(), [noting, setNoting] = useState(false), starter = p.working_on || p.details;
+  const { busy, save } = useStore(), [noting, setNoting] = useState(false), starter = (p.working_on || p.details)?.split('\n')[0];
   const done = () => save(async () => {
     // The key stops a second "Done" on the same day, also when the first one came from Telegram.
     try { await addTalk({ person_id: p.id, kind: 'message', happened_on: today(), dedupe_key: `done:${p.id}:${today()}` }); }
@@ -96,58 +96,94 @@ export function PeoplePage() {
 
 // ---------- One person ----------
 type FieldType = 'text' | 'area' | 'date' | 'number' | 'tier' | 'tags';
-type FieldKey = 'name' | 'nickname' | 'role' | 'how_met' | 'where_met' | 'met_on' | 'working_on' | 'details' | 'contact_handle' | 'tier' | 'cadence_days' | 'next_step' | 'next_step_due' | 'snoozed_until' | 'tags';
-const FIELDS: [FieldKey, string, FieldType][] = [
-  ['role', 'Role', 'text'], ['working_on', 'Working on', 'area'], ['details', 'Details', 'area'], ['next_step', 'Next step', 'area'], ['next_step_due', 'Next step by', 'date'], ['tier', 'Tier', 'tier'], ['cadence_days', 'Remind every (days)', 'number'], ['tags', 'Tags', 'tags'],
-  ['contact_handle', 'Contact', 'text'], ['how_met', 'How met', 'area'], ['where_met', 'Where met', 'text'], ['met_on', 'Met on', 'date'], ['snoozed_until', 'Snoozed until', 'date'], ['name', 'Name', 'text'], ['nickname', 'Nickname', 'text'],
-];
+type FieldKey = 'name' | 'nickname' | 'role' | 'how_met' | 'met_on' | 'working_on' | 'contact_handle' | 'tier' | 'cadence_days' | 'next_step' | 'next_step_due' | 'snoozed_until' | 'tags';
+type FieldDef = { key: FieldKey; label: string; type: FieldType; hint?: string };
+const F: Record<FieldKey, FieldDef> = {
+  name: { key: 'name', label: 'Name', type: 'text' }, nickname: { key: 'nickname', label: 'Nickname', type: 'text' }, role: { key: 'role', label: 'Role', type: 'text', hint: 'MAE year 3, robotics team' },
+  tier: { key: 'tier', label: 'Tier', type: 'tier' }, tags: { key: 'tags', label: 'Tags', type: 'tags', hint: 'robotics, startup' },
+  working_on: { key: 'working_on', label: 'Notes', type: 'area', hint: "What they're working on, what they care about, small details worth remembering" },
+  how_met: { key: 'how_met', label: 'How you met', type: 'text', hint: 'Robotics intro meeting, at the atrium' }, met_on: { key: 'met_on', label: 'Date', type: 'date' },
+  next_step: { key: 'next_step', label: 'Next step', type: 'text', hint: 'Send him the actuator paper' }, next_step_due: { key: 'next_step_due', label: 'By', type: 'date' },
+  contact_handle: { key: 'contact_handle', label: 'Contact', type: 'text', hint: 'Telegram, WhatsApp, WeChat or email' },
+  cadence_days: { key: 'cadence_days', label: 'Remind every (days)', type: 'number', hint: 'Empty = the tier default' }, snoozed_until: { key: 'snoozed_until', label: 'Snoozed until', type: 'date' },
+};
 const asText = (v: unknown) => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);
 const fromText = (type: FieldType, s: string) => type === 'tags' ? parseTags(s) : !s.trim() ? null : type === 'number' ? Number(s) : s.trim();
+const nice = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function Input({ type, value, onChange, required, autoFocus }: { type: FieldType; value: string; onChange: (v: string) => void; required?: boolean; autoFocus?: boolean }) {
-  const common = { value, required, autoFocus, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
-  if (type === 'tier') return <select {...common}>{TIERS.map((t) => <option key={t} value={t}>{title(t)}</option>)}</select>;
-  if (type === 'area') return <textarea rows={3} {...common} />;
-  if (type === 'date') return <input type="date" {...common} />;
-  if (type === 'number') return <input type="number" min={1} max={3650} step={1} {...common} />;
-  return <input type="text" maxLength={required ? 120 : undefined} placeholder={type === 'tags' ? 'robotics, startup' : undefined} {...common} />;
+function Input({ def, value, onChange, autoFocus }: { def: FieldDef; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const common = { value, autoFocus, required: def.key === 'name', placeholder: def.hint, onChange: (e: { target: { value: string } }) => onChange(e.target.value) };
+  if (def.type === 'tier') return <select {...common}>{TIERS.map((t) => <option key={t} value={t}>{title(t)}</option>)}</select>;
+  if (def.type === 'area') return <textarea rows={5} {...common} />;
+  if (def.type === 'date') return <input type="date" {...common} />;
+  if (def.type === 'number') return <input type="number" min={1} max={3650} step={1} {...common} />;
+  return <input type="text" maxLength={def.key === 'name' ? 120 : undefined} {...common} />;
 }
 
-function Field({ p, field, label, type }: { p: Person; field: FieldKey; label: string; type: FieldType }) {
-  const { busy, save } = useStore(), [draft, setDraft] = useState<string | null>(null), now = asText(p[field]);
+// One card per topic. "Edit" opens all of its fields at once, and one Save stores them together.
+function Block({ p, heading, fields, children, empty, extra }: { p: Person; heading?: string; fields: FieldKey[]; children: ReactNode; empty: boolean; extra?: ReactNode }) {
+  const { busy, save } = useStore(), [draft, setDraft] = useState<Record<string, string> | null>(null);
+  const open = () => setDraft(Object.fromEntries(fields.map((k) => [k, asText(p[k])])));
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (await save(() => updatePerson(p.id, { [field]: fromText(type, draft!) }))) setDraft(null);
+    if (await save(() => updatePerson(p.id, Object.fromEntries(fields.map((k) => [k, fromText(F[k].type, draft![k])]))))) setDraft(null);
   }
-  if (draft === null) return <div className="field"><dt>{label}</dt><dd><button type="button" className="value" aria-label={`Edit ${label}`} onClick={() => setDraft(now)}>{now ? (type === 'tier' ? title(now) : now) : <span className="muted">Add</span>}</button></dd></div>;
   return (
-    <div className="field"><dt>{label}</dt><dd><form onSubmit={submit}>
-      <Input type={type} value={draft} onChange={setDraft} required={field === 'name'} autoFocus />
-      <div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div>
-    </form></dd></div>
+    <section className="card block">
+      {(heading || !draft) && <div className="block-head">{heading && <h2>{heading}</h2>}{!draft && !empty && <button type="button" className="small-btn" onClick={open}>Edit</button>}</div>}
+      {draft ? (
+        <form onSubmit={submit}>
+          <div className="block-fields">{fields.map((k, i) => <label key={k} className={F[k].type === 'area' ? 'full' : ''}>{F[k].label}<Input def={F[k]} value={draft[k]} autoFocus={i === 0} onChange={(v) => setDraft({ ...draft, [k]: v })} /></label>)}</div>
+          <div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setDraft(null)}>Cancel</button></div>
+        </form>
+      ) : empty ? <button type="button" className="add-link" onClick={open}>+ Add {(heading ?? F[fields[0]].label).toLowerCase()}</button> : <>{children}{extra}</>}
+    </section>
   );
 }
 
 export function PersonPage({ id }: { id: string }) {
   const { data, busy, save } = useStore(), p = data.people.find((x) => x.id === id), talks = data.talks.filter((t) => t.person_id === id);
   if (!p) return <p className="empty">This person isn't here any more. <a href="#/people">See everyone</a></p>;
+  const s = data.settings, tierDays = { close: s.close_days, regular: s.regular_days, light: s.light_days }[p.tier];
+  const snoozed = p.snoozed_until && p.snoozed_until > today();
+  const status = p.archived ? 'archived, no reminders' : p.is_due ? 'due now' : snoozed ? `snoozed until ${nice(p.snoozed_until!)}` : `next reminder ${nice(p.due_on)}`;
   return (
     <>
       <p><a href="#/people">← People</a></p>
-      <h1>{p.name}{p.archived && <span className="badge plain">archived</span>}</h1>
-      <p className="muted">{lastContact(p)}{!p.archived && (p.is_due ? ' · due now' : p.snoozed_until && p.snoozed_until > today() ? ` · snoozed until ${p.snoozed_until}` : ` · next reminder ${p.due_on}`)}</p>
+      <div className="person-head">
+        <Block p={p} fields={['name', 'nickname', 'role', 'tier', 'tags']} empty={false}>
+          <h1>{p.name}{p.nickname && <span className="muted nick"> ({p.nickname})</span>}</h1>
+          {p.role && <p className="role">{p.role}</p>}
+          <div className="chips"><span className={`chip tier-${p.tier}`}>{title(p.tier)}</span>{p.tags.map((t) => <span key={t} className="chip">{t}</span>)}{p.archived && <span className="chip">archived</span>}</div>
+          <p className="muted small">{lastContact(p)} · {status}</p>
+        </Block>
+        <div className="person-actions">
+          {p.archived ? <button disabled={busy} onClick={() => save(() => updatePerson(p.id, { archived: false }))}>Bring back</button>
+            : <Confirm label="Archive" question="Stop reminders?" onYes={() => save(() => updatePerson(p.id, { archived: true }))} />}
+          <Confirm label="Delete" danger question={`Delete ${p.name} and their history for good?`} onYes={async () => { if (await save(() => ok(supabase.from('people').delete().eq('id', p.id).select('id').single()))) go('people'); }} />
+        </div>
+      </div>
       <div className="columns">
-        <section><h2>About</h2><dl>{FIELDS.map(([field, label, type]) => <Field key={field} p={p} field={field} label={label} type={type} />)}</dl></section>
+        <div className="stack-blocks">
+          <Block p={p} heading="Notes" fields={['working_on']} empty={!p.working_on}><p className="notes">{p.working_on}</p></Block>
+          <Block p={p} heading="Next step" fields={['next_step', 'next_step_due']} empty={!p.next_step}
+            extra={<button type="button" className="small-btn" disabled={busy} onClick={() => save(() => updatePerson(p.id, { next_step: null, next_step_due: null }))}>Mark done</button>}>
+            <p>{p.next_step}{p.next_step_due && <span className="muted"> · by {nice(p.next_step_due)}</span>}</p>
+          </Block>
+          <Block p={p} heading="How you met" fields={['how_met', 'met_on']} empty={!p.how_met && !p.met_on}>
+            <p>{p.how_met || <span className="muted">No story yet</span>}{p.met_on && <span className="muted"> · {nice(p.met_on)}</span>}</p>
+          </Block>
+          <Block p={p} heading="Keeping in touch" fields={['contact_handle', 'cadence_days', 'snoozed_until']} empty={false}>
+            <p>Reminder every {p.cadence_days ?? tierDays} days{!p.cadence_days && <span className="muted"> ({p.tier} default)</span>}</p>
+            {snoozed && <p>Snoozed until {nice(p.snoozed_until!)}</p>}
+            <p>{p.contact_handle ? <>Contact: {p.contact_handle}</> : <span className="muted">No contact saved</span>}</p>
+          </Block>
+        </div>
         <section>
           <h2>Log a conversation</h2><LogForm person={p} kind="coffee" />
           <h2>History</h2>
           {talks.length ? <ol className="timeline">{talks.map((t) => <TalkItem key={t.id} t={t} />)}</ol> : <p className="muted">Nothing logged yet.</p>}
         </section>
-      </div>
-      <div className="row end">
-        {p.archived ? <button disabled={busy} onClick={() => save(() => updatePerson(p.id, { archived: false }))}>Bring back</button>
-          : <Confirm label="Archive" question="Stop reminders for this person?" onYes={() => save(() => updatePerson(p.id, { archived: true }))} />}
-        <Confirm label="Delete" question={`Delete ${p.name} and their whole history for good?`} onYes={async () => { if (await save(() => ok(supabase.from('people').delete().eq('id', p.id).select('id').single()))) go('people'); }} />
       </div>
     </>
   );
@@ -163,30 +199,29 @@ function TalkItem({ t }: { t: Talk }) {
     <li>
       <div className="muted small">{t.happened_on} · {t.kind} · {ago(t.happened_on)}</div>
       {note !== null ? <form onSubmit={submit}><textarea rows={3} autoFocus aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} /><div className="row"><button className="primary" disabled={busy}>Save</button><button type="button" onClick={() => setNote(null)}>Cancel</button></div></form>
-        : <>{t.note && <p>{t.note}</p>}<div className="row small"><button className="quiet" onClick={() => setNote(t.note ?? '')}>{t.note ? 'Edit note' : 'Add note'}</button><Confirm label="Delete" question="Delete this entry?" onYes={() => save(() => ok(supabase.from('interactions').delete().eq('id', t.id).select('id').single()))} /></div></>}
+        : <>{t.note && <p>{t.note}</p>}<div className="row small"><button className="quiet" onClick={() => setNote(t.note ?? '')}>{t.note ? 'Edit note' : 'Add note'}</button><Confirm label="Delete" quiet question="Delete this entry?" onYes={() => save(() => ok(supabase.from('interactions').delete().eq('id', t.id).select('id').single()))} /></div></>}
     </li>
   );
 }
 
 // ---------- Add ----------
-const MAIN: FieldKey[] = ['name', 'how_met', 'working_on', 'tier'];
-const fieldOf = (k: FieldKey) => FIELDS.find(([f]) => f === k)!;
+const ADD_MAIN: FieldKey[] = ['name', 'how_met', 'working_on', 'tier'], ADD_MORE: FieldKey[] = ['role', 'nickname', 'met_on', 'tags', 'next_step', 'next_step_due', 'contact_handle', 'cadence_days'];
 
 export function AddPage() {
   const { busy, save } = useStore(), [form, setForm] = useState<Partial<Record<FieldKey, string>>>({ tier: 'regular', met_on: today() });
   async function submit(e: FormEvent) {
     e.preventDefault();
     let id = '';
-    const values = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, fromText(fieldOf(k as FieldKey)[2], v)]));
+    const values = Object.fromEntries(Object.entries(form).map(([k, v]) => [k, fromText(F[k as FieldKey].type, v)]));
     if (await save(async () => { id = (await ok(supabase.from('people').insert(values).select('id').single())).id; })) go('person/' + id);
   }
-  const input = ([k, label, type]: (typeof FIELDS)[number]): ReactNode => <label key={k}>{label}<Input type={type} required={k === 'name'} value={form[k] ?? ''} onChange={(v) => setForm({ ...form, [k]: v })} /></label>;
+  const input = (k: FieldKey) => <label key={k}>{k === 'met_on' ? 'Met on' : k === 'next_step_due' ? 'Next step by' : F[k].label}<Input def={F[k]} value={form[k] ?? ''} onChange={(v) => setForm({ ...form, [k]: v })} /></label>;
   return (
     <>
       <h1>Add someone</h1>
       <form className="stack" onSubmit={submit}>
-        {MAIN.map((k) => input(fieldOf(k)))}
-        <details><summary>More details</summary><div className="stack">{FIELDS.filter(([k]) => !MAIN.includes(k) && k !== 'snoozed_until').map(input)}</div></details>
+        {ADD_MAIN.map(input)}
+        <details><summary>More details</summary><div className="stack">{ADD_MORE.map(input)}</div></details>
         <button className="primary" disabled={busy}>Add</button>
       </form>
     </>

@@ -61,7 +61,7 @@ export function dueMessage(people: Row[], max: number) {
     keyboard.text(`${i + 1} ✅ Done`, `d:${p.id}`).text(`${i + 1} ⏰ +3 days`, `z:${p.id}`).text(`${i + 1} 📝 Note`, `o:${p.id}`).row();
     const lines = [`${i + 1}. <b>${esc(p.name)}</b>${p.role ? ' · ' + esc(cut(p.role, 100)) : ''}`, lastContact(p)];
     if (p.next_step) lines.push(`➡️ ${esc(cut(p.next_step, 200))}${p.next_step_due ? ` (by ${p.next_step_due})` : ''}`);
-    const starter = p.working_on || p.details;
+    const starter = (p.working_on || p.details)?.split('\n')[0];
     if (starter) lines.push(`💬 Ask about: ${esc(cut(starter.replace(/\s+/g, ' '), 200))}`);
     return lines.join('\n');
   });

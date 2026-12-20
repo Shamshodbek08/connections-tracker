@@ -57,7 +57,7 @@ test('/add in one line and step by step', async () => {
   let p = await person('Ali'); assert.deepEqual([p.how_met, p.working_on, p.tier, p.owner_id], ['robotics intro', 'building a drone gimbal', 'close', USER]);
   assert.match(await say('/add Bo | x | y | best'), /nothing was saved/); assert.equal(await person('Bo'), undefined);
   assert.match(await say('/add Cy | | light'), /Added ✓ <b>Cy<\/b>, light/); assert.equal((await person('Cy')).how_met, null);
-  assert.match(await say('/add'), /their name/); assert.match(await say('Dana <b>&'), /meet <b>Dana &lt;b&gt;&amp;<\/b>/); assert.match(await press('Skip'), /One thing/); assert.match(await say('likes chess'), /How close/); const k = buttons()[0].callback_data; assert.match(await press('Close'), /Added ✓/);
+  assert.match(await say('/add'), /their name/); assert.match(await say('Dana <b>&'), /meet <b>Dana &lt;b&gt;&amp;<\/b>/); assert.match(await press('Skip'), /A note about/); assert.match(await say('likes chess'), /How close/); const k = buttons()[0].callback_data; assert.match(await press('Close'), /Added ✓/);
   p = (await q(`select * from people where name like 'Dana%'`))[0]; assert.deepEqual([p.how_met, p.working_on, p.tier], [null, 'likes chess', 'close']); assert.match(await tap(k), /expired/);
   assert.match(await say('/add ali | x'), /2 people with this name/);
 });
@@ -83,13 +83,13 @@ test('/next, /snooze, /tag, /edit, /archive, /who, /list, /tips', async () => {
   assert.match(await say('/next Ali send paper by 2027-01-10'), /send paper \(by 2027-01-10\)/); assert.equal((await person('Ali')).nsd, '2027-01-10'); assert.match(await say('/next Ali x by 2027-02-31'), /Nothing was saved/); assert.equal((await person('Ali')).next_step, 'send paper');
   assert.match(await say('/snooze Ali 7'), /Snoozed ✓/); assert.equal((await person('Ali')).sd, 7); assert.match(await say('/snooze Ali soon'), /how many days/);
   await say('/tag Ali #Robotics startup'); await say('/tag ali startup'); assert.deepEqual((await person('Ali')).tags, ['robotics', 'startup']);
-  assert.match(await say('/edit Ali'), /What should I change/); const labels = buttons(); assert.equal(labels.length, 14);
+  assert.match(await say('/edit Ali'), /What should I change/); const labels = buttons(); assert.equal(labels.length, 12);
   assert.match(await tap(labels.find((b) => b.text === 'Role')!.callback_data), /is empty/); assert.match(await say('MAE year 3'), /Saved ✓ <b>Ali<\/b>, role: MAE year 3/);
   await tap(labels.find((b) => b.text === 'Met on')!.callback_data); assert.match(await say('yesterday'), /isn't a date/); assert.match(await say('2026-09-01'), /Saved ✓/);
   await tap(labels.find((b) => b.text.startsWith('Reminder'))!.callback_data); assert.match(await say('0'), /1 to 3650/); assert.match(await say('9'), /Saved ✓/); assert.equal((await person('Ali')).cadence_days, 9);
   await tap(labels.find((b) => b.text === 'Tier')!.callback_data); assert.match(await press('Light'), /tier: light/);
   await tap(labels.find((b) => b.text === 'Role')!.callback_data); assert.match(await say('-'), /cleared/); assert.equal((await person('Ali')).role, null); await say('/log ali coffee nice');
-  const card = await say('/who ali'); for (const x of [/How met: robotics/, /Met on: 2026-09-01/, /Tier: light, every 9 days/, /\(today\)/, /Next step: send paper/, /coffee: nice/]) assert.match(card, x);
+  const card = await say('/who ali'); for (const x of [/How you met: robotics/, /Met on: 2026-09-01/, /Tier: light, every 9 days/, /\(today\)/, /Next step: send paper/, /coffee: nice/]) assert.match(card, x);
   assert.match(await say('/list robotics'), /<b>Light \(1\)<\/b>\n• Ali/); assert.match(await say('/list close'), /Nobody matches/); assert.match(await say('/next ali done'), /cleared/);
   await say('/archive Ali'); assert.equal((await person('Ali')).archived, false); await press('Yes, archive'); assert.equal((await person('Ali')).archived, true); assert.match(await say('/list'), /list is empty/); await say('/archive Ali'); await press('Bring back'); assert.equal((await person('Ali')).archived, false);
   const tips = await say('/tips'); assert.match(tips, /<b>Build<\/b>[\s\S]*<b>Avoid<\/b>[\s\S]*<b>Remember<\/b>/); assert.equal(tips.match(/•/g)!.length, 19);
